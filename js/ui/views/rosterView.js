@@ -20,6 +20,20 @@ import { renderPlayerPortrait } from '../portrait.js';
 
 const POT_RANK = { S: 5, A: 4, B: 3, C: 2, D: 1, E: 0 };
 
+function renderHandTag(p) {
+  const h = p?.hands || '';
+  if (!h) return '';
+  const code = isPitcher(p.pos)
+    ? (h.startsWith('좌') ? 'L' : 'R')
+    : (h.includes('양') ? 'S' : h.includes('좌타') ? 'L' : 'R');
+  const style = code === 'L'
+    ? 'color:#7dd3fc;background:rgba(56,189,248,0.14)'
+    : code === 'S'
+      ? 'color:#fde68a;background:rgba(234,185,91,0.16)'
+      : 'color:var(--text-sub);background:rgba(255,255,255,0.08)';
+  return `<span class="arena-hand-tag" style="${style}">${code}</span>`;
+}
+
 function classifyInjuryTier(p) {
   if (p.injuryTier === '3일' || p.injuryTier === '15일' || p.injuryTier === '60일' || p.injuryTier === '한시즌') {
     return p.injuryTier;
@@ -108,7 +122,7 @@ export function renderRosterView(league, uiState) {
           <td class="left">
             <div class="row" style="gap:6px">
               ${renderPlayerPortrait(p, viewTeam, { size: 30 })}
-              <span class="fw-700">${esc(fmtShortPlayerName(p))}${renderCaptainCheck(p, league, isMyView)} ${p.isForeign ? '<span class="tag blue">외</span>' : p.isAsiaQuarter ? '<span class="tag green">아</span>' : ''}</span>
+              <span class="fw-700">${esc(fmtShortPlayerName(p))}${renderHandTag(p)}${renderCaptainCheck(p, league, isMyView)} ${p.isForeign ? '<span class="tag blue">외</span>' : p.isAsiaQuarter ? '<span class="tag green">아</span>' : ''}</span>
             </div>
           </td>
           <td>${p.age}</td>
@@ -134,7 +148,7 @@ export function renderRosterView(league, uiState) {
           <td class="left">
             <div class="row" style="gap:6px">
               ${renderPlayerPortrait(p, viewTeam, { size: 30 })}
-              <span class="fw-700">${esc(fmtShortPlayerName(p))}${renderCaptainCheck(p, league, isMyView)} ${p.isForeign ? '<span class="tag blue">외</span>' : p.isAsiaQuarter ? '<span class="tag green">아</span>' : ''}</span>
+              <span class="fw-700">${esc(fmtShortPlayerName(p))}${renderHandTag(p)}${renderCaptainCheck(p, league, isMyView)} ${p.isForeign ? '<span class="tag blue">외</span>' : p.isAsiaQuarter ? '<span class="tag green">아</span>' : ''}</span>
             </div>
           </td>
           <td>${p.age}</td>
@@ -157,7 +171,7 @@ export function renderRosterView(league, uiState) {
           <td class="left">
             <div class="row" style="gap:6px">
               ${renderPlayerPortrait(p, viewTeam, { size: 30 })}
-              <span class="fw-700">${esc(fmtShortPlayerName(p))}${renderCaptainCheck(p, league, isMyView)} ${p.isForeign ? '<span class="tag blue">외</span>' : p.isAsiaQuarter ? '<span class="tag green">아</span>' : ''}</span>
+              <span class="fw-700">${esc(fmtShortPlayerName(p))}${renderHandTag(p)}${renderCaptainCheck(p, league, isMyView)} ${p.isForeign ? '<span class="tag blue">외</span>' : p.isAsiaQuarter ? '<span class="tag green">아</span>' : ''}</span>
             </div>
           </td>
           <td>${p.age}</td>
@@ -176,7 +190,7 @@ export function renderRosterView(league, uiState) {
         <td class="left">
           <div class="row" style="gap:6px">
             ${renderPlayerPortrait(p, viewTeam, { size: 30 })}
-            <span class="fw-700">${esc(fmtShortPlayerName(p))}${renderCaptainCheck(p, league, isMyView)}</span>
+            <span class="fw-700">${esc(fmtShortPlayerName(p))}${renderHandTag(p)}${renderCaptainCheck(p, league, isMyView)}</span>
           </div>
         </td>
         <td>${p.age}</td>
@@ -283,7 +297,7 @@ export function renderRosterView(league, uiState) {
                   <td class="left">
                     <div class="row" style="gap:6px">
                       ${renderPlayerPortrait(p, viewTeam, { size: 30 })}
-                      <span class="fw-700">${esc(p.name)}${renderCaptainCheck(p, league, isMyView)} ${p.isDevelopmentPlayer ? '<span class="tag">육</span>' : p.age <= 22 ? '<span class="tag green">유망</span>' : ''}</span>
+                      <span class="fw-700">${esc(p.name)}${renderHandTag(p)}${renderCaptainCheck(p, league, isMyView)} ${p.isDevelopmentPlayer ? '<span class="tag">육</span>' : p.age <= 22 ? '<span class="tag green">유망</span>' : ''}</span>
                     </div>
                   </td>
                   <td>${p.age}</td>
@@ -329,7 +343,7 @@ export function renderRosterView(league, uiState) {
                   ${renderPlayerPortrait(p, viewTeam, { size: 36 })}
                   ${renderPosPill(p.pos)}
                   <div>
-                    <div class="fw-700">${esc(p.name)}${renderCaptainCheck(p, league, isMyView)} (${p.age}세 · 오버롤 ${calcOVR(p)})</div>
+                    <div class="fw-700">${esc(p.name)}${renderHandTag(p)}${renderCaptainCheck(p, league, isMyView)} (${p.age}세 · 오버롤 ${calcOVR(p)})</div>
                     <div class="fs-11 text-red">${esc(p.injuryNote || '부상 회복 중')}</div>
                   </div>
                 </div>
@@ -371,7 +385,7 @@ export function renderRosterView(league, uiState) {
             ${renderPlayerPortrait(p, viewTeam, { size: 34 })}
             <div>
               <div class="fw-700">
-                ${esc(p.name)}${renderCaptainCheck(p, league, isMyView)}
+                ${esc(p.name)}${renderHandTag(p)}${renderCaptainCheck(p, league, isMyView)}
                 ${p.isForeign ? '<span class="tag blue">외</span>' : ''}
                 ${p.isAsiaQuarter ? '<span class="tag green">아</span>' : ''}
                 ${p.id === lbId ? '<span class="tag gold">LB</span>' : ''}
