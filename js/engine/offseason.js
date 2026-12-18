@@ -409,7 +409,7 @@ export function archiveSeasonAndRetirements(league) {
       });
       if (p.history.length > 26) p.history.shift();
 
-      if ((isPitcher(p.pos) && (st.outs >= 60 || st.pg >= 18)) || (!isPitcher(p.pos) && (st.pa >= 100 || st.g >= 45))) {
+      if ((isPitcher(p.pos) && (st.outs >= 90 || st.pg >= 20)) || (!isPitcher(p.pos) && (st.pa >= 200 || st.g >= 60))) {
         p.serviceYears += 1;
       }
       if (p.teamId) {

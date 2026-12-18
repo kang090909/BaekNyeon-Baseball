@@ -92,13 +92,13 @@ export function fmtShortPlayerName(playerOrName, isForeignHint = false) {
 
 export function renderTeamLogo(team, size = 20) {
   if (!team) return `<span class="tag" style="padding:0 4px;font-size:9px">FA</span>`;
-  return `<img class="team-logo-inline" src="./assets/logos/${esc(team.id)}.png?v=59" alt="${esc(team.short)}" title="${esc(team.fullName)}" style="width:${size}px;height:${size}px" loading="lazy" />`;
+  return `<img class="team-logo-inline" src="./assets/logos/${esc(team.id)}.png?v=62" alt="${esc(team.short)}" title="${esc(team.fullName)}" style="width:${size}px;height:${size}px" loading="lazy" />`;
 }
 
 export function renderTeamBadge(team, small = false) {
   if (!team) return `<span class="team-badge ${small ? 'sm' : ''}" style="background:#334155">FA</span>`;
   const sz = small ? 22 : 34;
-  return `<span class="team-logo-wrap ${small ? 'sm' : ''}" title="${esc(team.fullName)}"><img class="team-logo-img" src="./assets/logos/${esc(team.id)}.png?v=59" alt="${esc(team.short)}" width="${sz}" height="${sz}" /></span>`;
+  return `<span class="team-logo-wrap ${small ? 'sm' : ''}" title="${esc(team.fullName)}"><img class="team-logo-img" src="./assets/logos/${esc(team.id)}.png?v=62" alt="${esc(team.short)}" width="${sz}" height="${sz}" /></span>`;
 }
 
 export function renderPosPill(pos) {

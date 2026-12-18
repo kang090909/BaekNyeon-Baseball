@@ -1781,7 +1781,8 @@ export class League {
       if (!hldLeader.awards.includes(hBadge)) hldLeader.awards.push(hBadge);
     }
     const posAwardsSnap = (aw.positionAwards || []).map((pa) => ({
-      key: pa.key, pos: pa.pos, category: pa.category, type: pa.type,
+      key: pa.key, pos: pa.pos, fieldSlot: pa.fieldSlot || null, shortLabel: pa.shortLabel || null,
+      category: pa.category, type: pa.type,
       selected: pa.selected || null
     }));
     const champId = this.lastPostseason?.championId || standings[0].id;
@@ -1877,6 +1878,7 @@ export class League {
 
     this.leagueHistory.unshift({
       year: this.year,
+      awardStyle: aw.awardStyle || this.awardStyle || 'KBO',
       championId: this.lastPostseason?.championId || standings[0].id,
       championManagerId: champMgr?.id || null,
       championManagerName: champMgr?.name || '-',
@@ -1886,6 +1888,12 @@ export class League {
       roy: aw.selected.roy,
       comeback: aw.selected.comeback,
       managerAward: aw.selected.manager,
+      loveGG: aw.selected.loveGG || null,
+      fairPlay: aw.selected.fairPlay || null,
+      choiDongWon: aw.selected.choiDongWon || null,
+      jangHyoJo: aw.selected.jangHyoJo || null,
+      reliever: aw.selected.reliever || null,
+      platinum: aw.selected.platinum || null,
       psMvp: aw.psMvp,
       ksMvp: aw.ksMvp,
       titles: aw.titles,
@@ -2094,7 +2102,9 @@ export class League {
       const w = pa.selected;
       if (!w) continue;
       if ((pa.category === 'GG' || pa.key?.startsWith('gg_') || pa.key?.startsWith('mlb_gg_'))) {
-        const slotPos = (pa.pos === 'SP' || pa.pos === 'P') ? 'P' : pa.pos;
+        const slotPos = pa.fieldSlot
+          || (pa.key?.endsWith('OF1') ? 'LF' : pa.key?.endsWith('OF2') ? 'CF' : pa.key?.endsWith('OF3') ? 'RF' : null)
+          || ((pa.pos === 'SP' || pa.pos === 'P') ? 'P' : pa.pos);
         if (slotPos && !fieldWinners[slotPos]) {
           fieldWinners[slotPos] = { id: w.id, name: w.name, teamId: w.teamId, teamShort: this.getTeam(w.teamId)?.short || '', pos: w.pos };
         }
@@ -2109,6 +2119,107 @@ export class League {
       teamLineups: hist.teamLineups || {},
       fieldWinners,
       leaderCards: hist.leaderCards || []
+    };
+  }
+
+  getSeasonAwardsSnapshot(targetYear = null) {
+    const availYears = [];
+    const liveAw = this.offseason?.awards;
+    const hasLiveAw = !!(liveAw && !this.offseason?.archivedDone && (liveAw.committed || liveAw.selected?.mvp));
+    if (hasLiveAw) availYears.push(this.year);
+    for (const h of this.leagueHistory || []) {
+      if (h?.year && !availYears.includes(h.year)) availYears.push(h.year);
+    }
+    if (availYears.length === 0) return null;
+
+    const reqYr = targetYear ? Number(targetYear) : null;
+    const yr = (reqYr && availYears.includes(reqYr)) ? reqYr : availYears[0];
+
+    const normalizePosAwards = (list) => (list || []).map((pa) => ({
+      ...pa,
+      fieldSlot: pa.fieldSlot
+        || (pa.key?.endsWith('OF1') ? 'LF' : pa.key?.endsWith('OF2') ? 'CF' : pa.key?.endsWith('OF3') ? 'RF' : null)
+        || ((pa.pos === 'SP' || pa.pos === 'P') ? 'P' : pa.pos),
+      shortLabel: pa.shortLabel
+        || (pa.key?.endsWith('OF1') ? '외야수 1' : pa.key?.endsWith('OF2') ? '외야수 2' : pa.key?.endsWith('OF3') ? '외야수 3' : null)
+    }));
+
+    if (hasLiveAw && yr === this.year) {
+      const sel = liveAw.selected || {};
+      return {
+        year: this.year,
+        availYears,
+        awardStyle: liveAw.awardStyle || this.awardStyle || 'KBO',
+        mvp: sel.mvp || null,
+        roy: sel.roy || null,
+        comeback: sel.comeback || null,
+        managerAward: sel.manager || null,
+        loveGG: sel.loveGG || null,
+        fairPlay: sel.fairPlay || null,
+        choiDongWon: sel.choiDongWon || null,
+        jangHyoJo: sel.jangHyoJo || null,
+        reliever: sel.reliever || null,
+        platinum: sel.platinum || null,
+        psMvp: liveAw.psMvp || null,
+        ksMvp: liveAw.ksMvp || null,
+        titles: liveAw.titles || null,
+        positionAwards: normalizePosAwards(liveAw.positionAwards)
+      };
+    }
+
+    const hist = (this.leagueHistory || []).find((h) => h.year === yr);
+    if (!hist) return null;
+
+    // 기존 세이브 호환: leagueHistory에 별도 필드가 없던 이전 시즌은 선수 수상 이력에서 자동 복원
+    const findAwardWinnerFromArchive = (label) => {
+      const badge = `${yr} ${label}`;
+      const pools = [this.players || [], this.careerArchive || [], this.hof || []];
+      for (const pool of pools) {
+        for (const p of pool) {
+          if (Array.isArray(p?.awards) && p.awards.includes(badge)) {
+            const seasonRow = (p.history || []).find((h) => h.year === yr && !h.isOverseas);
+            return {
+              id: p.id,
+              name: p.name,
+              pos: p.pos,
+              teamId: seasonRow?.teamId || p.primaryTeamId || p.teamId || null,
+              metric: ''
+            };
+          }
+        }
+      }
+      return null;
+    };
+
+    const loveGG = hist.loveGG !== undefined ? hist.loveGG : findAwardWinnerFromArchive('사랑의 골든글러브');
+    const fairPlay = hist.fairPlay !== undefined ? hist.fairPlay : findAwardWinnerFromArchive('페어플레이상');
+    const choiDongWon = hist.choiDongWon !== undefined ? hist.choiDongWon : findAwardWinnerFromArchive('최동원상');
+    const jangHyoJo = hist.jangHyoJo !== undefined ? hist.jangHyoJo : findAwardWinnerFromArchive('장효조상');
+    const reliever = hist.reliever !== undefined ? hist.reliever : findAwardWinnerFromArchive('올해의 구원투수상');
+    const platinum = hist.platinum !== undefined ? hist.platinum : findAwardWinnerFromArchive('플래티넘 글러브');
+
+    const posList = normalizePosAwards(hist.positionAwards);
+    const inferredStyle = hist.awardStyle
+      || (posList.some((pa) => pa.key?.startsWith('mlb_')) || choiDongWon || jangHyoJo || reliever || platinum ? 'MLB' : 'KBO');
+
+    return {
+      year: hist.year,
+      availYears,
+      awardStyle: inferredStyle,
+      mvp: hist.mvp || null,
+      roy: hist.roy || null,
+      comeback: hist.comeback || null,
+      managerAward: hist.managerAward || null,
+      loveGG,
+      fairPlay,
+      choiDongWon,
+      jangHyoJo,
+      reliever,
+      platinum,
+      psMvp: hist.psMvp || null,
+      ksMvp: hist.ksMvp || null,
+      titles: hist.titles || null,
+      positionAwards: posList
     };
   }
 
@@ -3263,6 +3374,12 @@ export class League {
       add(h?.mvp?.id);
       add(h?.roy?.id);
       add(h?.comeback?.id);
+      add(h?.loveGG?.id);
+      add(h?.fairPlay?.id);
+      add(h?.choiDongWon?.id);
+      add(h?.jangHyoJo?.id);
+      add(h?.reliever?.id);
+      add(h?.platinum?.id);
       add(h?.psMvp?.id);
       add(h?.ksMvp?.id);
       if (h?.titles && typeof h.titles === 'object') {

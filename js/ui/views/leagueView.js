@@ -10,6 +10,7 @@ export function renderLeagueView(league, uiState) {
   const tabs = `
     <div class="seg-tabs">
       <button class="seg-btn ${sub === 'leaderboard' ? 'active' : ''}" data-action="set-ui" data-key="leagueSub" data-val="leaderboard">리더보드</button>
+      <button class="seg-btn ${sub === 'awards' ? 'active' : ''}" data-action="set-ui" data-key="leagueSub" data-val="awards">시상</button>
       <button class="seg-btn ${sub === 'allstar' ? 'active' : ''}" data-action="set-ui" data-key="leagueSub" data-val="allstar">올스타</button>
       <button class="seg-btn ${sub === 'prospects' ? 'active' : ''}" data-action="set-ui" data-key="leagueSub" data-val="prospects">유망주</button>
       <button class="seg-btn ${sub === 'batters' ? 'active' : ''}" data-action="set-ui" data-key="leagueSub" data-val="batters">타자</button>
@@ -202,6 +203,183 @@ export function renderLeagueView(league, uiState) {
           }).join('')}
         </div>
       </div>
+    `;
+  }
+
+  // --- 역대 시즌 시상식 전체 보기 (MVP, 신인왕, 사랑의 골든글러브, 플래티넘 글러브, 골든글러브/수비상/실버슬러거, 타이틀 등) ---
+  if (sub === 'awards') {
+    const reqYr = uiState.leagueAwardYear || uiState.lbYear || null;
+    const snap = league.getSeasonAwardsSnapshot(reqYr);
+    if (!snap) {
+      return `
+        ${tabs}
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">🏅 역대 시상식</div>
+          </div>
+          <div class="fs-12 text-sub" style="padding:18px 4px;text-align:center">
+            아직 완료된 시즌 시상식이 없습니다.<br>
+            시즌 종료 후 시상식이 확정되면 모든 수상 내역을 이곳에서 확인할 수 있습니다.
+          </div>
+        </div>
+      `;
+    }
+
+    const isMLB = snap.awardStyle === 'MLB';
+    const renderMajorRow = (label, entry, isMgr = false, highlightGold = false) => {
+      const teamObj = entry?.teamId ? league.getTeam(entry.teamId) : null;
+      const teamShort = teamObj?.short || '';
+      const playerObj = (!isMgr && entry?.id) ? league.getPlayer(entry.id) : null;
+      const displayName = entry?.name ? (isMgr ? entry.name : fmtShortPlayerName(playerObj || entry)) : '-';
+      return `
+        <div class="row-between fs-12" style="padding:6px 0;border-bottom:1px solid rgba(255,255,255,0.05);gap:8px">
+          <span class="text-sub" style="flex-shrink:0">${esc(label)}</span>
+          <div class="row" style="gap:5px;min-width:0;justify-content:flex-end">
+            ${teamObj ? renderTeamLogo(teamObj, 15) : ''}
+            ${entry?.id && !isMgr
+              ? `<b class="link-name ${highlightGold ? 'text-gold' : ''}" data-action="open-player" data-id="${entry.id}">${esc(displayName)}</b>`
+              : (isMgr && entry?.name
+                ? `<b class="link-name clickable ${highlightGold ? 'text-gold' : ''}" data-action="open-manager" data-id="${entry.id || ''}" data-name="${esc(entry.name)}">${esc(entry.name)}</b>`
+                : `<b class="${highlightGold ? 'text-gold' : 'text-dim'}">${esc(displayName)}</b>`)}
+            ${teamShort && !isMgr ? `<span class="fs-10 text-dim">${esc(teamShort)}</span>` : ''}
+            ${entry?.metric ? `<span class="fs-11 text-gold num">${esc(entry.metric)}</span>` : ''}
+          </div>
+        </div>
+      `;
+    };
+
+    const posAwards = snap.positionAwards || [];
+    const tab2Key = isMLB ? 'SS' : 'DEF';
+    const tab1Label = isMLB ? '골드글러브' : '골든글러브';
+    const tab2Label = isMLB ? '실버슬러거' : '수비상';
+    const activeTabKey = uiState.leagueAwardPosTab === tab2Key ? tab2Key : 'GG';
+
+    const tabAwards = posAwards.filter((pa) => {
+      if (pa.category) return pa.category === activeTabKey;
+      if (activeTabKey === 'SS') return pa.key?.startsWith('mlb_ss_');
+      if (activeTabKey === 'DEF') return pa.key?.startsWith('def_');
+      return pa.key?.startsWith('gg_') || pa.key?.startsWith('mlb_gg_');
+    });
+
+    const fieldSlots = {};
+    for (const pa of tabAwards) {
+      const slotPos = pa.fieldSlot || ((pa.pos === 'SP' || pa.pos === 'P') ? 'P' : pa.pos);
+      if (!slotPos || slotPos === 'RP') continue;
+      const cur = pa.selected;
+      const pRef = cur?.id ? league.getPlayer(cur.id) : null;
+      const tObj = cur?.teamId ? league.getTeam(cur.teamId) : null;
+      fieldSlots[slotPos] = {
+        id: cur?.id || null,
+        posLabel: pa.pos === 'OF' ? '외야수' : undefined,
+        name: cur ? fmtShortPlayerName(pRef || cur) : '-',
+        team: tObj,
+        meta: cur ? (tObj?.short || cur.metric || '') : '',
+        actionAttrs: cur?.id ? `data-action="open-player" data-id="${cur.id}"` : ''
+      };
+    }
+
+    const titleRows = [
+      { key: 'avg', label: '타율왕' },
+      { key: 'hr', label: '홈런왕' },
+      { key: 'rbi', label: '타점왕' },
+      { key: 'w', label: '다승왕' },
+      { key: 'era', label: '평균자책점' },
+      { key: 'so', label: '탈삼진왕' },
+      { key: 'sv', label: '세이브왕' }
+    ].filter((r) => snap.titles?.[r.key]);
+
+    return `
+      ${tabs}
+      <div class="card gold-border" style="padding:9px 11px">
+        <div class="row-between">
+          <div class="row" style="gap:8px">
+            <select class="chip active" data-action="change-ui" data-key="leagueAwardYear">
+              ${snap.availYears.map((y) => `<option value="${y}" ${y === snap.year ? 'selected' : ''}>${y} 시즌</option>`).join('')}
+            </select>
+            <strong class="fs-12">시즌 시상식</strong>
+          </div>
+          <span class="tag gold">${isMLB ? 'MLB 시상' : 'KBO 시상'}</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">🏅 ${snap.year} 주요 개인상</div>
+        </div>
+        ${renderMajorRow('정규시즌 MVP', snap.mvp, false, true)}
+        ${renderMajorRow('신인왕', snap.roy)}
+        ${snap.comeback ? renderMajorRow('올해의 재기상', snap.comeback) : ''}
+        ${renderMajorRow('올해의 감독상', snap.managerAward, true)}
+        ${renderMajorRow('사랑의 골든글러브', snap.loveGG)}
+        ${renderMajorRow('페어플레이상', snap.fairPlay)}
+        ${(isMLB || snap.choiDongWon) ? renderMajorRow('최동원상', snap.choiDongWon) : ''}
+        ${(isMLB || snap.jangHyoJo) ? renderMajorRow('장효조상', snap.jangHyoJo) : ''}
+        ${(isMLB || snap.reliever) ? renderMajorRow('올해의 구원투수상', snap.reliever) : ''}
+        ${(isMLB || snap.platinum) ? renderMajorRow('플래티넘 글러브', snap.platinum) : ''}
+        ${renderMajorRow('포스트시즌 MVP', snap.psMvp, false, true)}
+        ${renderMajorRow('한국시리즈 MVP', snap.ksMvp, false, true)}
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">🥇 ${snap.year} 포지션별 시상</div>
+        </div>
+        <div class="seg-tabs" style="margin-bottom:8px">
+          <button class="seg-btn ${activeTabKey === 'GG' ? 'active' : ''}" data-action="set-ui" data-key="leagueAwardPosTab" data-val="GG">${tab1Label}</button>
+          <button class="seg-btn ${activeTabKey === tab2Key ? 'active' : ''}" data-action="set-ui" data-key="leagueAwardPosTab" data-val="${tab2Key}">${tab2Label}</button>
+        </div>
+
+        ${renderBaseballField(fieldSlots, { compact: true })}
+
+        <div class="award-grid-2 mt-10">
+          ${tabAwards.map((pa) => {
+            const cur = pa.selected;
+            const pRef = cur?.id ? league.getPlayer(cur.id) : null;
+            const tObj = cur?.teamId ? league.getTeam(cur.teamId) : null;
+            const posTitle = pa.shortLabel || pa.type.replace(/ 골든글러브| 골드글러브| 실버슬러거| 수비상/g, '');
+            return `
+              <div class="award-mini-card clickable" ${cur?.id ? `data-action="open-player" data-id="${cur.id}"` : ''}>
+                <div style="min-width:0">
+                  <div class="fs-11 text-sub">${esc(posTitle)}</div>
+                  <div class="fs-12 fw-700 row" style="gap:4px">
+                    ${tObj ? renderTeamLogo(tObj, 14) : ''}
+                    <span>${esc(cur ? fmtShortPlayerName(pRef || cur) : '-')}</span>
+                    ${tObj ? `<span class="fs-10 text-dim">${esc(tObj.short)}</span>` : ''}
+                  </div>
+                </div>
+                <span class="fs-11 text-gold num">${esc(cur?.metric || '')}</span>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+
+      ${titleRows.length ? `
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">👑 ${snap.year} 부문별 타이틀</div>
+          </div>
+          <div class="award-grid-2">
+            ${titleRows.map((r) => {
+              const t = snap.titles[r.key];
+              const pRef = t?.id ? league.getPlayer(t.id) : null;
+              const tObj = t?.teamId ? league.getTeam(t.teamId) : null;
+              return `
+                <div class="award-mini-card clickable" ${t?.id ? `data-action="open-player" data-id="${t.id}"` : ''}>
+                  <div style="min-width:0">
+                    <div class="fs-11 text-sub">${esc(r.label)}</div>
+                    <div class="fs-12 fw-700 row" style="gap:4px">
+                      ${tObj ? renderTeamLogo(tObj, 14) : ''}
+                      <span>${esc(t ? fmtShortPlayerName(pRef || t) : '-')}</span>
+                    </div>
+                  </div>
+                  <span class="fs-11 text-gold num">${esc(t?.val || '')}</span>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      ` : ''}
     `;
   }
 

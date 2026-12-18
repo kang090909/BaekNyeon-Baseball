@@ -11,7 +11,7 @@ import { renderLeagueView } from './views/leagueView.js';
 import { renderHistoryView, renderBingoSearchResultsHtml } from './views/historyView.js';
 import { renderPlayerModal } from './views/playerModal.js';
 
-const CACHE_VERSION = 'baeknyeon-baseball-v60';
+const CACHE_VERSION = 'baeknyeon-baseball-v62';
 
 const uiState = {
   tab: 'match',
@@ -66,6 +66,8 @@ const uiState = {
   matchAutoGames: 1,
   lbYear: null,
   lbTeamId: null,
+  leagueAwardYear: null,
+  leagueAwardPosTab: 'GG',
   allStarYear: null,
   allStarSide: 'DREAM',
   bestMode: 'alltime',
@@ -129,8 +131,15 @@ if ('caches' in window) {
   }).catch(() => {});
 }
 if ('serviceWorker' in navigator) {
+  const hadController = !!navigator.serviceWorker.controller;
+  let swReloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || swReloaded) return;
+    swReloaded = true;
+    window.location.reload();
+  });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js?v=59').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=62').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   });
@@ -2047,6 +2056,8 @@ function resetTabSubState(tabId) {
     uiState.leagueSub = 'leaderboard';
     uiState.lbYear = null;
     uiState.lbTeamId = null;
+    uiState.leagueAwardYear = null;
+    uiState.leagueAwardPosTab = 'GG';
     uiState.allStarYear = null;
     uiState.allStarSide = 'DREAM';
     uiState.prospectScope = 'ALL';
@@ -2841,7 +2852,7 @@ document.addEventListener('click', (e) => {
     uiState.springShowAll = false;
     uiState.mgrShowAll = false;
     if (league.phase === 'REGULAR' && league.year > prevYear) {
-      uiState.tab = 'match'; uiState.frontSub = 'foreign'; uiState.lbYear = null; uiState.newsShowAll = false;
+      uiState.tab = 'match'; uiState.frontSub = 'foreign'; uiState.lbYear = null; uiState.leagueAwardYear = null; uiState.newsShowAll = false;
       showToast(`${league.year}년 새 시즌 개막!`);
     } else if (league.phase === 'OFFSEASON') {
       const nextStepId = OFFSEASON_PHASES[league.offseasonStep]?.id;
