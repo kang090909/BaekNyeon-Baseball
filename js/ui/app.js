@@ -11,7 +11,7 @@ import { renderLeagueView } from './views/leagueView.js';
 import { renderHistoryView, renderBingoSearchResultsHtml } from './views/historyView.js';
 import { renderPlayerModal } from './views/playerModal.js';
 
-const CACHE_VERSION = 'baeknyeon-baseball-v62';
+const CACHE_VERSION = 'baeknyeon-baseball-v63';
 
 const uiState = {
   tab: 'match',
@@ -139,7 +139,7 @@ if ('serviceWorker' in navigator) {
     window.location.reload();
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js?v=62').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=63').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   });
@@ -2050,6 +2050,8 @@ function resetTabSubState(tabId) {
     uiState.rosterRole = 'all';
   } else if (tabId === 'match') {
     uiState.matchSub = 'play';
+    uiState.allStarYear = null;
+    uiState.allStarSide = 'DREAM';
     uiState.expandLastBox = false;
     uiState.newsShowAll = false;
   } else if (tabId === 'league') {
@@ -2058,8 +2060,6 @@ function resetTabSubState(tabId) {
     uiState.lbTeamId = null;
     uiState.leagueAwardYear = null;
     uiState.leagueAwardPosTab = 'GG';
-    uiState.allStarYear = null;
-    uiState.allStarSide = 'DREAM';
     uiState.prospectScope = 'ALL';
   } else if (tabId === 'history') {
     uiState.historySub = 'hof';
