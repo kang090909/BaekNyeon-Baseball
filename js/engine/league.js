@@ -171,6 +171,12 @@ export class League {
     if (!this.captainsByTeam) this.captainsByTeam = {};
     if (!this.noHitters) this.noHitters = [];
     if (!this.cycles) this.cycles = [];
+    if (!this.miscRecords) this.miscRecords = {};
+    if (!this.liveStreaks) this.liveStreaks = { batters: {}, pitchers: {}, teams: {} };
+    if (!this.liveStreaks.batters) this.liveStreaks.batters = {};
+    if (!this.liveStreaks.pitchers) this.liveStreaks.pitchers = {};
+    if (!this.liveStreaks.teams) this.liveStreaks.teams = {};
+    this._syncSeasonTeamMiscRecordsFromHistory();
     if (!this.retiredNumbers) this.retiredNumbers = [];
     if (!this.undraftedPool) this.undraftedPool = [];
     if (!this.seasonRecordsArchive) this.seasonRecordsArchive = [];
@@ -181,6 +187,36 @@ export class League {
     if (!this.retiredManagerCandidates) this.retiredManagerCandidates = [];
     if (!this.externalFaHistory) this.externalFaHistory = [];
     if (!this.prevSeasonStandingsOrder) this.prevSeasonStandingsOrder = [];
+    // 2026 KBO 개막 이전(2025 이하) 해외 국가대표·외국인 선수의 KBO 경력 원천 제거 (기존 세이브 호환 정리)
+    const kboOpenYear = this.startYear || 2026;
+    const sanitizeWorldRoster = (list) => {
+      for (const wp of list || []) {
+        if (!wp) continue;
+        const fallbackLg = wp.country === '호주' ? 'ABL' : wp.country === '일본' ? 'NPB' : wp.country === '대만' ? 'CPBL' : 'AAA';
+        if (Array.isArray(wp.history)) {
+          for (const h of wp.history) {
+            if (h && Number(h.year) < kboOpenYear && h.league === 'KBO') h.league = fallbackLg;
+          }
+        }
+        if (wp.league === 'KBO' && (this.year || 2026) < kboOpenYear) wp.league = fallbackLg;
+      }
+    };
+    for (const list of Object.values(this.worldNationalPlayers || {})) sanitizeWorldRoster(list);
+    sanitizeWorldRoster(Object.values(this.retiredWorldPlayers || {}));
+    for (const p of [...(this.players || []), ...(this.foreignPool || []), ...(this.asiaQuarterPool || []), ...(this.overseasKoreans || []), ...(this.careerArchive || [])]) {
+      if (!p || (!p.isForeign && !p.isAsiaQuarter && !p.isOverseasKorean)) continue;
+      const fallbackLg = p.originCountry === '일본' ? 'NPB' : p.originCountry === '대만' ? 'CPBL' : p.originCountry === '호주' ? 'ABL' : 'AAA';
+      if (Array.isArray(p.history)) {
+        for (const h of p.history) {
+          if (h && Number(h.year) < kboOpenYear && (h.teamShort === 'KBO' || (!h.isOverseas && !h.teamId))) {
+            h.isOverseas = true;
+            h.teamId = null;
+            h.teamShort = fallbackLg;
+          }
+        }
+      }
+    }
+
     // 아무 기록에도 남지 않은 은퇴 선수 데이터 정리 (한 번이라도 기록된 선수는 영구 보존)
     this.pruneUnrecordedRetiredArchive();
 
@@ -347,6 +383,8 @@ export class League {
     league.foreignRefreshUsed = 0;
     league.foreignSignCooldownDays = 0;
     league.teamSeasonHistory = {};
+    league.miscRecords = {};
+    league.liveStreaks = { batters: {}, pitchers: {}, teams: {} };
     league.seasonMilestonesAnnounced = {};
     league.foreignPool = generateForeignScoutPool(league);
     league.asiaQuarterPool = generateAsiaQuarterPool(league);
@@ -1475,6 +1513,8 @@ export class League {
       if (res.isDraw) { recordTeamOutcome(homeTeam, hm, 'D'); recordTeamOutcome(awayTeam, am, 'D'); }
       else if (res.winnerId === homeTeam.id) { recordTeamOutcome(homeTeam, hm, 'W'); recordTeamOutcome(awayTeam, am, 'L'); }
       else { recordTeamOutcome(homeTeam, hm, 'L'); recordTeamOutcome(awayTeam, am, 'W'); }
+
+      this._recordGameMiscRecords(res, dayObj, homeTeam, awayTeam);
     }
 
     this.lastDayGames = results;
@@ -1488,6 +1528,168 @@ export class League {
       this.initPostseason();
     }
     return userGameDetail || results[0];
+  }
+
+  _recordGameMiscRecords(res, dayObj, homeTeam, awayTeam) {
+    this.miscRecords = this.miscRecords || {};
+    this.liveStreaks = this.liveStreaks || { batters: {}, pitchers: {}, teams: {} };
+    if (!this.liveStreaks.batters) this.liveStreaks.batters = {};
+    if (!this.liveStreaks.pitchers) this.liveStreaks.pitchers = {};
+    if (!this.liveStreaks.teams) this.liveStreaks.teams = {};
+
+    const yr = this.year;
+    const dl = dayObj?.dateLabel || '';
+    const updMax = (key, val, payload) => {
+      if (!(val > 0)) return;
+      const cur = this.miscRecords[key];
+      if (!cur || val > cur.val) {
+        this.miscRecords[key] = { val, year: yr, dateLabel: dl, ...payload };
+      }
+    };
+
+    // 팀 한경기 최다 득점 / 최다 실점
+    updMax('teamGameMaxR', res.homeScore, { teamId: homeTeam.id, teamShort: homeTeam.short, detail: `vs ${awayTeam.short}` });
+    updMax('teamGameMaxR', res.awayScore, { teamId: awayTeam.id, teamShort: awayTeam.short, detail: `vs ${homeTeam.short}` });
+    updMax('teamGameMaxRA', res.awayScore, { teamId: homeTeam.id, teamShort: homeTeam.short, detail: `vs ${awayTeam.short}` });
+    updMax('teamGameMaxRA', res.homeScore, { teamId: awayTeam.id, teamShort: awayTeam.short, detail: `vs ${homeTeam.short}` });
+
+    // 팀 최다 연승 / 연패 (시즌 간 연속 유지)
+    const updTeamStreak = (team, outcome) => {
+      let ts = this.liveStreaks.teams[team.id];
+      if (!ts) { ts = { win: 0, lose: 0 }; this.liveStreaks.teams[team.id] = ts; }
+      if (outcome === 'W') {
+        ts.win += 1; ts.lose = 0;
+        updMax('teamMaxWinStreak', ts.win, { teamId: team.id, teamShort: team.short, detail: '' });
+      } else if (outcome === 'L') {
+        ts.lose += 1; ts.win = 0;
+        updMax('teamMaxLoseStreak', ts.lose, { teamId: team.id, teamShort: team.short, detail: '' });
+      } else {
+        ts.win = 0; ts.lose = 0;
+      }
+    };
+    if (res.isDraw) { updTeamStreak(homeTeam, 'D'); updTeamStreak(awayTeam, 'D'); }
+    else if (res.winnerId === homeTeam.id) { updTeamStreak(homeTeam, 'W'); updTeamStreak(awayTeam, 'L'); }
+    else { updTeamStreak(homeTeam, 'L'); updTeamStreak(awayTeam, 'W'); }
+
+    const ev = res.gameRecordEvents;
+    if (!ev) return;
+
+    const playedBatSet = new Set(ev.playedBatterIds || []);
+    // 연속 경기 출장: 양 팀 타자 중 출전자는 +1, 미출전자는 0 리셋
+    for (const tid of [homeTeam.id, awayTeam.id]) {
+      const tShort = this.getTeam(tid)?.short || '';
+      for (const p of this.getTeamPlayers(tid)) {
+        if (isPitcher(p.pos)) continue;
+        let bs = this.liveStreaks.batters[p.id];
+        if (playedBatSet.has(p.id)) {
+          if (!bs) { bs = { g: 0, onBase: 0, hit: 0, hr: 0, paOnBase: 0, paHit: 0, paHr: 0 }; this.liveStreaks.batters[p.id] = bs; }
+          bs.g += 1;
+          updMax('streakGames', bs.g, { playerId: p.id, name: p.name, pos: p.pos, teamId: tid, teamShort: tShort, detail: '' });
+        } else if (bs && bs.g > 0) {
+          bs.g = 0;
+        }
+      }
+    }
+
+    // 타자 한경기 최다 타점 + 연속 경기 출루/안타/홈런 + 연타석 출루/안타/홈런
+    for (const b of ev.batters || []) {
+      const tShort = this.getTeam(b.teamId)?.short || '';
+      const oppShort = this.getTeam(b.oppId)?.short || '';
+      const meta = { playerId: b.id, name: b.name, pos: b.pos, teamId: b.teamId, teamShort: tShort, detail: '' };
+      if (b.rbi > 0) {
+        updMax('singleGameRbi', b.rbi, { ...meta, detail: `vs ${oppShort}` });
+      }
+      let bs = this.liveStreaks.batters[b.id];
+      if (!bs) { bs = { g: 1, onBase: 0, hit: 0, hr: 0, paOnBase: 0, paHit: 0, paHr: 0 }; this.liveStreaks.batters[b.id] = bs; }
+      if (b.paSeq && b.paSeq.length > 0) {
+        bs.onBase = b.hadOnBase ? (bs.onBase + 1) : 0;
+        bs.hit = b.hadHit ? (bs.hit + 1) : 0;
+        bs.hr = b.hadHr ? (bs.hr + 1) : 0;
+        if (bs.onBase > 0) updMax('streakOnBase', bs.onBase, meta);
+        if (bs.hit > 0) updMax('streakHit', bs.hit, meta);
+        if (bs.hr > 0) updMax('streakHr', bs.hr, meta);
+        for (const pa of b.paSeq) {
+          bs.paOnBase = pa.isOnBase ? (bs.paOnBase + 1) : 0;
+          bs.paHit = pa.isHit ? (bs.paHit + 1) : 0;
+          bs.paHr = pa.isHr ? (bs.paHr + 1) : 0;
+          if (bs.paOnBase > 0) updMax('streakPaOnBase', bs.paOnBase, meta);
+          if (bs.paHit > 0) updMax('streakPaHit', bs.paHit, meta);
+          if (bs.paHr > 0) updMax('streakPaHr', bs.paHr, meta);
+        }
+      }
+    }
+
+    // 투수 한경기 최다 탈삼진 + 연속 경기 선발승 + 연속 타자 탈삼진 + 연속 이닝 무실점 + 연속 세이브 성공
+    for (const pt of ev.pitchers || []) {
+      const tShort = this.getTeam(pt.teamId)?.short || '';
+      const oppShort = this.getTeam(pt.oppId)?.short || '';
+      const meta = { playerId: pt.id, name: pt.name, pos: pt.pos, teamId: pt.teamId, teamShort: tShort, detail: '' };
+      if (pt.so > 0) {
+        updMax('singleGameSo', pt.so, { ...meta, detail: `vs ${oppShort}` });
+      }
+      let ps = this.liveStreaks.pitchers[pt.id];
+      if (!ps) { ps = { spWin: 0, k: 0, scorelessOuts: 0, save: 0 }; this.liveStreaks.pitchers[pt.id] = ps; }
+      if (pt.isStarter) {
+        ps.spWin = pt.decision === '승' ? (ps.spWin + 1) : 0;
+        if (ps.spWin > 0) updMax('streakSpWin', ps.spWin, meta);
+      }
+      for (const isK of pt.kSeq || []) {
+        ps.k = isK ? (ps.k + 1) : 0;
+        if (ps.k > 0) updMax('streakK', ps.k, meta);
+      }
+      for (const oe of pt.outEvents || []) {
+        if (oe.raDelta > 0) ps.scorelessOuts = 0;
+        if (oe.outsDelta > 0) {
+          ps.scorelessOuts += oe.outsDelta;
+          updMax('streakScorelessIp', ps.scorelessOuts, meta);
+        }
+      }
+      if (pt.decision === '세') {
+        ps.save += 1;
+        updMax('streakSave', ps.save, meta);
+      } else if (pt.blownSave) {
+        ps.save = 0;
+      }
+    }
+  }
+
+  _syncSeasonTeamMiscRecordsFromHistory() {
+    this.miscRecords = this.miscRecords || {};
+    const hist = this.teamSeasonHistory || {};
+    const updMax = (key, val, teamId, row, detail = '') => {
+      if (!(val > 0)) return;
+      const cur = this.miscRecords[key];
+      if (!cur || val > cur.val) {
+        this.miscRecords[key] = {
+          val, teamId, teamShort: this.getTeam(teamId)?.short || teamId,
+          year: row.year, dateLabel: '', detail
+        };
+      }
+    };
+    const updMin = (key, val, teamId, row, detail = '') => {
+      if (!(val > 0)) return;
+      const cur = this.miscRecords[key];
+      if (!cur || val < cur.val) {
+        this.miscRecords[key] = {
+          val, teamId, teamShort: this.getTeam(teamId)?.short || teamId,
+          year: row.year, dateLabel: '', detail
+        };
+      }
+    };
+    for (const [tid, rows] of Object.entries(hist)) {
+      for (const r of rows || []) {
+        if (!r || !r.year) continue;
+        const wl = `${r.w || 0}승 ${r.l || 0}패`;
+        updMax('teamSeasonMaxW', Number(r.w || 0), tid, r, wl);
+        updMax('teamSeasonMaxL', Number(r.l || 0), tid, r, wl);
+        updMax('teamSeasonMaxAvg', Number(r.teamAvg || 0), tid, r, '');
+        updMin('teamSeasonMinEra', Number(r.teamEra || 0), tid, r, '');
+        updMax('teamSeasonMaxHr', Number(r.teamHr || 0), tid, r, '');
+        updMin('teamSeasonMinAvg', Number(r.teamAvg || 0), tid, r, '');
+        updMax('teamSeasonMaxEra', Number(r.teamEra || 0), tid, r, '');
+        updMax('teamSeasonMaxErr', Number(r.teamErr || 0), tid, r, '');
+      }
+    }
   }
 
   _checkDailyNewsMilestones() {
@@ -1833,6 +2035,17 @@ export class League {
     this.offseason.retired = ret.retiredThisYear;
     this.offseason.hofInductees = ret.hofInductees;
     this.offseason.archivedDone = true;
+    this._syncSeasonTeamMiscRecordsFromHistory();
+    // 은퇴 선수는 진행 중 스트릭 캐시에서 정리
+    if (this.liveStreaks) {
+      const activeIds = new Set((this.players || []).map((p) => p.id));
+      for (const id of Object.keys(this.liveStreaks.batters || {})) {
+        if (!activeIds.has(id)) delete this.liveStreaks.batters[id];
+      }
+      for (const id of Object.keys(this.liveStreaks.pitchers || {})) {
+        if (!activeIds.has(id)) delete this.liveStreaks.pitchers[id];
+      }
+    }
 
     // Announce All-Time TOP 10 single-season achievements once league has 3+ seasons!
     if ((this.leagueHistory?.length || 0) >= 2) {
@@ -3442,9 +3655,10 @@ export class League {
       for (const rec of Object.values(this.records?.[bucket] || {})) add(rec?.playerId);
     }
 
-    // 4) 노히트노런 / 사이클링히트 / 역대 최고 연봉·총액 계약 / 역대 트레이드 기록
+    // 4) 노히트노런 / 사이클링히트 / 기타 대기록 / 역대 최고 연봉·총액 계약 / 역대 트레이드 기록
     for (const e of this.noHitters || []) add(e?.playerId);
     for (const e of this.cycles || []) add(e?.playerId);
+    for (const r of Object.values(this.miscRecords || {})) add(r?.playerId);
     for (const c of this.maxContracts?.maxSalary || []) add(c?.playerId);
     for (const c of this.maxContracts?.maxTotal || []) add(c?.playerId);
     for (const tr of this.tradeHistory || []) {

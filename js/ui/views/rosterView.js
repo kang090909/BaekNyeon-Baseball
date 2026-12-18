@@ -26,12 +26,7 @@ function renderHandTag(p) {
   const code = isPitcher(p.pos)
     ? (h.startsWith('좌') ? 'L' : 'R')
     : (h.includes('양') ? 'S' : h.includes('좌타') ? 'L' : 'R');
-  const style = code === 'L'
-    ? 'color:#7dd3fc;background:rgba(56,189,248,0.14)'
-    : code === 'S'
-      ? 'color:#fde68a;background:rgba(234,185,91,0.16)'
-      : 'color:var(--text-sub);background:rgba(255,255,255,0.08)';
-  return `<span class="arena-hand-tag" style="${style}">${code}</span>`;
+  return `<span class="arena-hand-tag">${code}</span>`;
 }
 
 function classifyInjuryTier(p) {

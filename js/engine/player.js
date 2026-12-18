@@ -772,7 +772,8 @@ export function appendOverseasSeasonHistory(player, seasonYear, rng, yearIdx = 2
     histOvr = clamp(curOvr + delta, 50, 92);
   }
   const ovr = histOvr;
-  const lgName = pickOverseasLeagueForYear(player, yearIdx, totalYears, rng);
+  let lgName = pickOverseasLeagueForYear(player, yearIdx, totalYears, rng);
+  if (seasonYear < 2026 && lgName === 'KBO') lgName = player.originCountry === '호주' ? 'ABL' : 'AAA';
   player.originLeague = lgName;
   const pitcher = isPitcher(player.pos);
   player.history = player.history || [];
@@ -1078,7 +1079,7 @@ export function createPlayer({
     isOverseasKorean,
     isHeritage,
     originCountry: country,
-    originLeague: leagueFrom || 'KBO',
+    originLeague: leagueFrom || ((isForeign || isAsiaQuarter || isOverseasKorean) ? 'AAA' : 'KBO'),
     ethnicity,
     prevLeagueStats: (isForeign || isAsiaQuarter || isOverseasKorean)
       ? generateOriginLeagueLine(rng, pos, leagueFrom || 'AAA', tempOvr)

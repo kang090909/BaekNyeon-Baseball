@@ -212,11 +212,12 @@ export function renderHistoryView(league, uiState) {
   }
 
   if (sub === 'seasons') {
-    const recTab = uiState.recSub || 'top100';
+    const rawRecTab = uiState.recSub || 'top100';
+    const recTab = rawRecTab === 'archive' ? 'misc' : rawRecTab;
     const recTabs = `
       <div class="chip-row">
         <button class="chip ${recTab === 'top100' ? 'active' : ''}" data-action="set-ui" data-key="recSub" data-val="top100">TOP 100</button>
-        <button class="chip ${recTab === 'archive' ? 'active' : ''}" data-action="set-ui" data-key="recSub" data-val="archive">시즌별 기록</button>
+        <button class="chip ${recTab === 'misc' ? 'active' : ''}" data-action="set-ui" data-key="recSub" data-val="misc">기타 기록</button>
         <button class="chip ${recTab === 'bestTeam' ? 'active' : ''}" data-action="set-ui" data-key="recSub" data-val="bestTeam">구단 베스트9</button>
         <button class="chip ${recTab === 'special' ? 'active' : ''}" data-action="set-ui" data-key="recSub" data-val="special">노히트/사이클/연봉</button>
       </div>
@@ -328,46 +329,93 @@ export function renderHistoryView(league, uiState) {
           </div>
         </div>
       `;
-    } else if (recTab === 'archive') {
-      const selectedYear = Number(uiState.selectedSeasonYear || league.leagueHistory[0]?.year || 0);
-      const seasonObj = league.leagueHistory.find((h) => h.year === selectedYear) || league.leagueHistory[0] || null;
-      const pLink = (obj) => obj?.id ? `<span class="link-name" data-action="open-player" data-id="${obj.id}">${esc(obj.name)}</span>` : esc(obj?.name || '-');
+    } else if (recTab === 'misc') {
+      const mr = league.miscRecords || {};
+      const fmtOuts = (v) => {
+        const inn = Math.floor((v || 0) / 3);
+        const rem = (v || 0) % 3;
+        return rem ? `${inn}.${rem}이닝` : `${inn}이닝`;
+      };
+      const playerSpecs = [
+        { key: 'singleGameRbi', label: '한경기 최다 타점', fmt: (v) => `${v}타점` },
+        { key: 'singleGameSo', label: '한경기 최다 탈삼진', fmt: (v) => `${v}K` },
+        { key: 'streakSpWin', label: '연속 경기 선발승', fmt: (v) => `${v}연승` },
+        { key: 'streakGames', label: '연속 경기 출장', fmt: (v) => `${v}경기` },
+        { key: 'streakOnBase', label: '연속 경기 출루', fmt: (v) => `${v}경기` },
+        { key: 'streakHit', label: '연속 경기 안타', fmt: (v) => `${v}경기` },
+        { key: 'streakHr', label: '연속 경기 홈런', fmt: (v) => `${v}경기` },
+        { key: 'streakPaOnBase', label: '연타석 출루', fmt: (v) => `${v}타석` },
+        { key: 'streakPaHit', label: '연타석 안타', fmt: (v) => `${v}타석` },
+        { key: 'streakPaHr', label: '연타석 홈런', fmt: (v) => `${v}타석` },
+        { key: 'streakK', label: '연속 타자 탈삼진', fmt: (v) => `${v}타자` },
+        { key: 'streakScorelessIp', label: '연속 이닝 무실점', fmt: fmtOuts },
+        { key: 'streakSave', label: '연속 세이브 성공', fmt: (v) => `${v}세이브` }
+      ];
+      const teamSpecs = [
+        { key: 'teamSeasonMaxW', label: '단일시즌 최다승', fmt: (v) => `${v}승` },
+        { key: 'teamMaxWinStreak', label: '팀 최다 연승', fmt: (v) => `${v}연승` },
+        { key: 'teamGameMaxR', label: '팀 한경기 최다 득점', fmt: (v) => `${v}득점` },
+        { key: 'teamSeasonMaxL', label: '단일시즌 최다패', fmt: (v) => `${v}패`, neg: true },
+        { key: 'teamMaxLoseStreak', label: '팀 최다 연패', fmt: (v) => `${v}연패`, neg: true },
+        { key: 'teamGameMaxRA', label: '팀 한경기 최다 실점', fmt: (v) => `${v}실점`, neg: true },
+        { key: 'teamSeasonMaxAvg', label: '단일시즌 최고 팀타율', fmt: (v) => fmtAvg(v) },
+        { key: 'teamSeasonMinEra', label: '단일시즌 최저 팀ERA', fmt: (v) => fmtEra(v) },
+        { key: 'teamSeasonMaxHr', label: '단일시즌 최다 팀홈런', fmt: (v) => `${v}홈런` },
+        { key: 'teamSeasonMinAvg', label: '단일시즌 최저 팀타율', fmt: (v) => fmtAvg(v), neg: true },
+        { key: 'teamSeasonMaxEra', label: '단일시즌 최고 팀ERA', fmt: (v) => fmtEra(v), neg: true },
+        { key: 'teamSeasonMaxErr', label: '단일시즌 최다 실책', fmt: (v) => `${v}실책`, neg: true }
+      ];
+
+      const renderPlayerRecRow = (sp) => {
+        const rec = mr[sp.key];
+        const tObj = rec?.teamId ? league.getTeam(rec.teamId) : null;
+        const pRef = rec?.playerId ? league.getPlayer(rec.playerId) : null;
+        const dispName = rec ? fmtShortPlayerName(pRef || rec) : '-';
+        return `
+          <div class="row-between fs-12 ${rec?.playerId ? 'clickable' : ''}" ${rec?.playerId ? `data-action="open-player" data-id="${rec.playerId}"` : ''} style="padding:7px 2px;border-bottom:1px solid rgba(255,255,255,0.05);gap:8px">
+            <span class="text-sub" style="flex-shrink:0">${esc(sp.label)}</span>
+            ${rec ? `
+              <div class="row" style="gap:5px;min-width:0;justify-content:flex-end">
+                ${tObj ? renderTeamLogo(tObj, 15) : ''}
+                <span class="fw-700 link-name" style="white-space:nowrap">${esc(dispName)}</span>
+                <span class="fs-10 text-dim" style="white-space:nowrap">${rec.year}</span>
+                <span class="fw-700 text-gold num" style="white-space:nowrap">${esc(sp.fmt(rec.val))}</span>
+              </div>
+            ` : '<span class="text-dim">-</span>'}
+          </div>
+        `;
+      };
+
+      const renderTeamRecRow = (sp) => {
+        const rec = mr[sp.key];
+        const tObj = rec?.teamId ? league.getTeam(rec.teamId) : null;
+        return `
+          <div class="row-between fs-12 ${rec?.teamId ? 'clickable' : ''}" ${rec?.teamId ? `data-action="open-club" data-id="${rec.teamId}"` : ''} style="padding:7px 2px;border-bottom:1px solid rgba(255,255,255,0.05);gap:8px">
+            <span class="text-sub" style="flex-shrink:0">${esc(sp.label)}</span>
+            ${rec ? `
+              <div class="row" style="gap:5px;min-width:0;justify-content:flex-end">
+                ${tObj ? renderTeamLogo(tObj, 15) : ''}
+                <span class="fw-700 link-name" style="white-space:nowrap">${esc(tObj?.short || rec.teamShort || '-')}</span>
+                <span class="fs-10 text-dim" style="white-space:nowrap">${rec.year}</span>
+                <span class="fw-700 ${sp.neg ? 'text-red' : 'text-gold'} num" style="white-space:nowrap">${esc(sp.fmt(rec.val))}</span>
+              </div>
+            ` : '<span class="text-dim">-</span>'}
+          </div>
+        `;
+      };
+
       inner = `
         <div class="card">
           <div class="card-head">
-            <div class="card-title">📅 각 시즌 상세 아카이브</div>
-            ${league.leagueHistory.length > 0 ? `
-              <select class="chip" data-action="change-ui" data-key="selectedSeasonYear">
-                ${league.leagueHistory.map((h) => `<option value="${h.year}" ${h.year === seasonObj?.year ? 'selected' : ''}>${h.year} 시즌</option>`).join('')}
-              </select>
-            ` : ''}
+            <div class="card-title">🏅 개인 기타 기록</div>
           </div>
-          ${seasonObj ? `
-            <div class="kpi-grid">
-              <div class="kpi-box"><div class="kpi-label">우승</div><div class="kpi-val gold" style="font-size:13px">${esc(league.getTeam(seasonObj.championId)?.short || '-')}</div></div>
-              <div class="kpi-box"><div class="kpi-label">정규 MVP</div><div class="kpi-val" style="font-size:13px">${pLink(seasonObj.mvp)}</div></div>
-              <div class="kpi-box"><div class="kpi-label">신인왕</div><div class="kpi-val green" style="font-size:13px">${pLink(seasonObj.roy)}</div></div>
-            </div>
-            <div class="fs-11 text-sub mt-6">
-              ${seasonObj.comeback ? `재기상: <b>${pLink(seasonObj.comeback)}</b> · ` : ''}감독상: <b>${seasonObj.managerAward?.name ? `<span class="link-name clickable" data-action="open-manager" data-id="${esc(seasonObj.managerAward.id || '')}" data-name="${esc(seasonObj.managerAward.name)}">${esc(seasonObj.managerAward.name)}</span>` : '-'}</b> · KS MVP: <b class="text-gold">${pLink(seasonObj.ksMvp)}</b>
-            </div>
-            ${seasonObj.standings?.length ? `
-              <div class="table-wrap mt-10">
-                <table class="stat-table">
-                  <thead><tr><th class="left">#</th><th class="left">구단</th><th>승</th><th>패</th><th>무</th><th>승률</th><th>승차</th></tr></thead>
-                  <tbody>
-                    ${seasonObj.standings.map((st) => `
-                      <tr class="clickable ${st.id === seasonObj.userTeamId ? 'highlight-user' : ''}" data-action="open-club" data-id="${st.id}">
-                        <td class="left fw-700">${st.rank}</td><td class="left fw-700 link-name">${esc(st.short)}</td>
-                        <td>${st.w}</td><td>${st.l}</td><td>${st.d}</td>
-                        <td>${Number(st.pct).toFixed(3)}</td><td>${st.gb === 0 ? '-' : Number(st.gb).toFixed(1)}</td>
-                      </tr>
-                    `).join('')}
-                  </tbody>
-                </table>
-              </div>
-            ` : ''}
-          ` : '<div class="fs-12 text-dim">완주한 시즌이 생기면 연도별 상세 기록이 보관됩니다.</div>'}
+          ${playerSpecs.map(renderPlayerRecRow).join('')}
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <div class="card-title">🏟️ 팀 기타 기록</div>
+          </div>
+          ${teamSpecs.map(renderTeamRecRow).join('')}
         </div>
       `;
     } else if (recTab === 'bestTeam') {

@@ -628,6 +628,34 @@ export function simulateGame({
     }
   };
 
+  const trackMisc = recordStats && !isPostseason;
+  const recBatMap = trackMisc ? new Map() : null;
+  const recPitMap = trackMisc ? new Map() : null;
+  const ensureRecBat = (player, teamId) => {
+    if (!trackMisc || !player) return null;
+    let r = recBatMap.get(player.id);
+    if (!r) {
+      r = { id: player.id, name: player.name, pos: player.pos, teamId, rbi: 0, paSeq: [], hadHit: false, hadOnBase: false, hadHr: false };
+      recBatMap.set(player.id, r);
+    }
+    return r;
+  };
+  const ensureRecPit = (player, teamId) => {
+    if (!trackMisc || !player) return null;
+    let r = recPitMap.get(player.id);
+    if (!r) {
+      r = { id: player.id, name: player.name, pos: player.pos, teamId, kSeq: [], outEvents: [] };
+      recPitMap.set(player.id, r);
+    }
+    return r;
+  };
+  if (trackMisc) {
+    for (const s of homeD.lineup) ensureRecBat(s.player, homeTeam.id);
+    for (const s of awayD.lineup) ensureRecBat(s.player, awayTeam.id);
+    if (homeSP) ensureRecPit(homeSP, homeTeam.id);
+    if (awaySP) ensureRecPit(awaySP, awayTeam.id);
+  }
+
   if (recordStats) {
     if (homeSP) { homeSP.stats.pg += 1; homeSP.stats.gs += 1; }
     if (awaySP) { awaySP.stats.pg += 1; awaySP.stats.gs += 1; }
@@ -743,6 +771,7 @@ export function simulateGame({
                 sub.stats.g += 1;
                 if (slot.fieldPos === 'DH') sub.stats.dhG = (sub.stats.dhG || 0) + 1;
               }
+              if (trackMisc) ensureRecBat(sub, off.team.id);
               if (!off.hitTracker[sub.id]) off.hitTracker[sub.id] = { s1: false, s2: false, s3: false, hr: false, player: sub };
               if (off.batBox && !off.batBox.some((x) => x.id === sub.id)) {
                 off.batBox.push({ order: slotIdx + 1, id: sub.id, name: sub.name, pos: slot.fieldPos, isSub: true, enteredInning: inning, ab: 0, h: 0, hr: 0, rbi: 0, r: 0, bb: 0, so: 0 });
@@ -772,7 +801,8 @@ export function simulateGame({
         if ((bases[0] || bases[1] || bases[2]) && rng.chance(clamp(0.011 - (pitcher.ratings.control - 55) * 0.00025, 0.002, 0.025))) {
           if (recordStats) pitcher.stats.wp += 1;
           if (bases[2]) {
-            off.score += 1; inningRuns += 1; def.pitcherRuns += 1; curPLog.er += 1;
+            off.score += 1; inningRuns += 1; def.pitcherRuns += 1; curPLog.ra = (curPLog.ra || 0) + 1; curPLog.er += 1;
+            if (trackMisc) ensureRecPit(pitcher, def.team.id)?.outEvents.push({ outsDelta: 0, raDelta: 1 });
             if (recordStats) {
               if (baseRunners[2]) baseRunners[2].stats.r += 1;
               pitcher.stats.ra += 1; pitcher.stats.er += 1;
@@ -804,6 +834,7 @@ export function simulateGame({
             } else {
               bases[0] = false; baseRunners[0] = null;
               outs += 1; def.pitcherOuts += 1; curPLog.outs += 1;
+              if (trackMisc) ensureRecPit(pitcher, def.team.id)?.outEvents.push({ outsDelta: 1, raDelta: 0 });
               if (recordStats) {
                 runner.stats.cs += 1;
                 pitcher.stats.outs += 1;
@@ -815,6 +846,8 @@ export function simulateGame({
         }
 
         const prevLeadHome = state.home.score - state.away.score;
+        const pOutsBeforePA = curPLog.outs;
+        const pRaBeforePA = curPLog.ra || 0;
         const isClutch = (bases[1] || bases[2]) || (inning >= 7 && Math.abs(prevLeadHome) <= 2);
         const outsBeforePA = outs;
         const basesBeforePA = [...bases];
@@ -956,6 +989,10 @@ export function simulateGame({
               if (baseRunners[2]) baseRunners[2].stats.r += 1;
               pitcher.stats.outs += 1;
               if (fielder) fielder.stats.po += 1;
+            }
+            if (trackMisc) {
+              const rb = ensureRecBat(batter, off.team.id);
+              if (rb) rb.rbi += 1;
             }
             bases[2] = false; baseRunners[2] = null;
             if (curEvents) curEvents.push(`${batter.name} 희생플라이 타점! (+1점)`);
@@ -1133,6 +1170,10 @@ export function simulateGame({
             pitcher.stats.ra += runsScored;
             pitcher.stats.er += earnedNow;
           }
+          if (trackMisc && outcome !== 'FO') {
+            const rb = ensureRecBat(batter, off.team.id);
+            if (rb) rb.rbi += runsScored;
+          }
 
           const newLeadHome = state.home.score - state.away.score;
           if (prevLeadHome <= 0 && newLeadHome > 0) {
@@ -1144,6 +1185,25 @@ export function simulateGame({
           }
 
           if (half === 'bottom' && inning >= 9 && state.home.score > state.away.score) {
+            if (trackMisc) {
+              const rb = ensureRecBat(batter, off.team.id);
+              if (rb) {
+                const isHit = ['1B', '2B', '3B', 'HR'].includes(outcome);
+                const isOnBase = isHit || outcome === 'BB' || outcome === 'HBP';
+                const isHr = outcome === 'HR';
+                rb.paSeq.push({ isOnBase, isHit, isHr });
+                if (isHit) rb.hadHit = true;
+                if (isOnBase) rb.hadOnBase = true;
+                if (isHr) rb.hadHr = true;
+              }
+              const rp = ensureRecPit(pitcher, def.team.id);
+              if (rp) {
+                rp.kSeq.push(outcome === 'SO');
+                const oDelta = Math.max(0, curPLog.outs - pOutsBeforePA);
+                const rDelta = Math.max(0, (curPLog.ra || 0) - pRaBeforePA);
+                if (oDelta > 0 || rDelta > 0) rp.outEvents.push({ outsDelta: oDelta, raDelta: rDelta });
+              }
+            }
             if (curEvents) curEvents.push(`🎉 ${state.home.team.short} 끝내기 승리!`);
             if (pitchEvents) {
               const paPitches = buildPAPitchSequence({
@@ -1181,6 +1241,26 @@ export function simulateGame({
               inningPitchCount += paPitches.length;
             }
             break;
+          }
+        }
+
+        if (trackMisc) {
+          const rb = ensureRecBat(batter, off.team.id);
+          if (rb) {
+            const isHit = ['1B', '2B', '3B', 'HR'].includes(outcome);
+            const isOnBase = isHit || outcome === 'BB' || outcome === 'HBP';
+            const isHr = outcome === 'HR';
+            rb.paSeq.push({ isOnBase, isHit, isHr });
+            if (isHit) rb.hadHit = true;
+            if (isOnBase) rb.hadOnBase = true;
+            if (isHr) rb.hadHr = true;
+          }
+          const rp = ensureRecPit(pitcher, def.team.id);
+          if (rp) {
+            rp.kSeq.push(outcome === 'SO');
+            const oDelta = Math.max(0, curPLog.outs - pOutsBeforePA);
+            const rDelta = Math.max(0, (curPLog.ra || 0) - pRaBeforePA);
+            if (oDelta > 0 || rDelta > 0) rp.outEvents.push({ outsDelta: oDelta, raDelta: rDelta });
           }
         }
 
@@ -1404,6 +1484,41 @@ export function simulateGame({
       h: l.h, er: l.er, bb: l.bb, so: l.so, decision: l.decision
     }));
 
+  let gameRecordEvents = null;
+  if (trackMisc) {
+    const pitList = [];
+    for (const [sideObj, oppObj] of [[state.home, state.away], [state.away, state.home]]) {
+      for (const pl of sideObj.pitcherLog) {
+        if (!pl.player) continue;
+        const rp = recPitMap.get(pl.player.id) || { id: pl.player.id, name: pl.player.name, pos: pl.player.pos, teamId: sideObj.team.id, kSeq: [], outEvents: [] };
+        const isSaveSit = !pl.isStarter && pl.enteredDiff > 0 && pl.enteredDiff <= 3;
+        const blownSave = isSaveSit && pl.decision !== '세' && ((pl.ra || 0) >= pl.enteredDiff);
+        pitList.push({
+          id: rp.id,
+          name: rp.name,
+          pos: rp.pos,
+          teamId: sideObj.team.id,
+          oppId: oppObj.team.id,
+          isStarter: !!pl.isStarter,
+          so: pl.so || 0,
+          decision: pl.decision || '',
+          blownSave,
+          kSeq: rp.kSeq,
+          outEvents: rp.outEvents
+        });
+      }
+    }
+    const batList = Array.from(recBatMap.values()).map((b) => ({
+      ...b,
+      oppId: b.teamId === homeTeam.id ? awayTeam.id : homeTeam.id
+    }));
+    gameRecordEvents = {
+      batters: batList,
+      pitchers: pitList,
+      playedBatterIds: Array.from(recBatMap.keys())
+    };
+  }
+
   return {
     homeId: homeTeam.id, awayId: awayTeam.id,
     homeScore: state.home.score, awayScore: state.away.score,
@@ -1417,6 +1532,7 @@ export function simulateGame({
     homePitchers: wantBox ? fmtPitchers(state.home.pitcherLog) : null,
     awayPitchers: wantBox ? fmtPitchers(state.away.pitcherLog) : null,
     homeFielders: startHomeFielders,
-    awayFielders: startAwayFielders
+    awayFielders: startAwayFielders,
+    gameRecordEvents
   };
 }

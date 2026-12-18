@@ -11,7 +11,7 @@ import { renderLeagueView } from './views/leagueView.js';
 import { renderHistoryView, renderBingoSearchResultsHtml } from './views/historyView.js';
 import { renderPlayerModal } from './views/playerModal.js';
 
-const CACHE_VERSION = 'baeknyeon-baseball-v64';
+const CACHE_VERSION = 'baeknyeon-baseball-v65';
 
 const uiState = {
   tab: 'match',
@@ -139,7 +139,7 @@ if ('serviceWorker' in navigator) {
     window.location.reload();
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js?v=64').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=65').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   });
@@ -2038,6 +2038,16 @@ function render() {
   }
 }
 
+function clearTradeSelection() {
+  uiState.counteringNegId = null;
+  uiState.tradeUserIds = [];
+  uiState.tradePartnerIds = [];
+  uiState.tradeThirdIds = [];
+  uiState.tradeUserPicks = [];
+  uiState.tradePartnerPicks = [];
+  uiState.tradeCash = 0;
+}
+
 function resetTabSubState(tabId) {
   if (tabId === 'front') {
     uiState.frontSub = league?.phase === 'OFFSEASON' ? 'offseason' : 'foreign';
@@ -2300,8 +2310,8 @@ document.addEventListener('click', (e) => {
       return;
     }
     if (actionType === 'finalize-trade') {
-      if (uiState.counteringNegId === payload.id) uiState.counteringNegId = null;
       const r = league.completeTradeNegotiation(payload.id, payload.acceptCounter);
+      clearTradeSelection();
       showToast(r.msg);
       saveAndRender(); return;
     }
@@ -2324,6 +2334,7 @@ document.addEventListener('click', (e) => {
     }
     if (actionType === 'accept-incoming-trade') {
       const r = league.respondIncomingTradeOffer(payload.id, true);
+      clearTradeSelection();
       showToast(r.msg);
       saveAndRender(); return;
     }
@@ -2553,7 +2564,7 @@ document.addEventListener('click', (e) => {
     render(); return;
   }
   if (action === 'sort-top100') { uiState.topSort = btn.dataset.key; renderPreservingTableScroll(); return; }
-  if (action === 'inspect-season') { uiState.selectedSeasonYear = Number(btn.dataset.year); uiState.historySub = 'seasons'; uiState.recSub = 'archive'; elMain.scrollTop = 0; render(); return; }
+  if (action === 'inspect-season') { uiState.tab = 'league'; uiState.leagueSub = 'leaderboard'; uiState.lbYear = Number(btn.dataset.year); elMain.scrollTop = 0; render(); return; }
   if (action === 'open-player') { uiState.modalPlayerId = btn.dataset.id; render(); return; }
   if (action === 'close-modal') { uiState.modalPlayerId = null; render(); return; }
 
@@ -3032,11 +3043,13 @@ document.addEventListener('click', (e) => {
   if (action === 'accept-incoming-trade') {
     const r = league.respondIncomingTradeOffer(btn.dataset.id, true);
     if (r.needsTrim) { openRosterTrimModal('accept-incoming-trade', { id: btn.dataset.id }, r); return; }
+    clearTradeSelection();
     showToast(r.msg);
     saveAndRender(); return;
   }
   if (action === 'reject-incoming-trade') {
     const r = league.respondIncomingTradeOffer(btn.dataset.id, false);
+    clearTradeSelection();
     showToast(r.msg);
     saveAndRender(); return;
   }
@@ -3233,7 +3246,7 @@ document.addEventListener('click', (e) => {
     return;
   }
   if (action === 'cancel-counter-edit') {
-    uiState.counteringNegId = null;
+    clearTradeSelection();
     render();
     return;
   }
@@ -3258,11 +3271,11 @@ document.addEventListener('click', (e) => {
       existingNegId: uiState.counteringNegId || null
     });
     showToast(r.msg);
+    clearTradeSelection();
     if (r.ok) {
-      uiState.counteringNegId = null;
-      uiState.tradeUserIds = []; uiState.tradePartnerIds = []; uiState.tradeThirdIds = [];
-      uiState.tradeUserPicks = []; uiState.tradePartnerPicks = []; uiState.tradeCash = 0;
       saveAndRender();
+    } else {
+      render();
     }
     return;
   }
@@ -3270,11 +3283,11 @@ document.addEventListener('click', (e) => {
     const acceptCounter = btn.dataset.counter === '1';
     const r = league.completeTradeNegotiation(btn.dataset.id, acceptCounter);
     if (r.needsTrim) { openRosterTrimModal('finalize-trade', { id: btn.dataset.id, acceptCounter }, r); return; }
-    if (uiState.counteringNegId === btn.dataset.id) uiState.counteringNegId = null;
+    clearTradeSelection();
     showToast(r.msg); saveAndRender(); return;
   }
   if (action === 'cancel-trade') {
-    if (uiState.counteringNegId === btn.dataset.id) uiState.counteringNegId = null;
+    clearTradeSelection();
     league.cancelTradeNegotiation(btn.dataset.id); saveAndRender(); return;
   }
 
@@ -3316,7 +3329,7 @@ document.addEventListener('change', (e) => {
   const act = el.dataset.action;
   if (act === 'fa-draft-change') { syncFADraftAndGauge(); return; }
   if (act === 'change-ui') { uiState[el.dataset.key] = el.value; render(); }
-  else if (act === 'change-trade-partner') { uiState.tradePartnerId = el.value; uiState.tradePartnerIds = []; render(); }
+  else if (act === 'change-trade-partner') { uiState.tradePartnerId = el.value; uiState.tradePartnerIds = []; uiState.tradePartnerPicks = []; render(); }
   else if (act === 'change-trade-third') { uiState.tradeThirdTeamId = el.value; uiState.tradeThirdIds = []; render(); }
   else if (act === 'pick-manual-award') { league.pickManualAward(el.dataset.award, el.value); saveAndRender(); }
   else if (act === 'pick-manual-pos-award') { league.pickManualPosAward(el.dataset.key, el.value); saveAndRender(); }

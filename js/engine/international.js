@@ -140,30 +140,36 @@ function generateWorldPlayerName(rng, style, usedSet) {
   return `${rng.pick(pool.first)} ${rng.pick(pool.last)}`;
 }
 
-function assignLeagueForWorldPlayer(countryMeta, ovr, rng) {
-  const pref = countryMeta.leagues || ['A'];
+function assignLeagueForWorldPlayer(countryMeta, ovr, rng, seasonYear = null, startYear = 2026) {
+  const rawPref = countryMeta.leagues || ['A'];
+  const forbidKbo = seasonYear !== null && Number(seasonYear) < Number(startYear || 2026);
+  const pref = forbidKbo ? rawPref.filter((l) => l !== 'KBO') : rawPref;
+  const safePref = pref.length ? pref : ['AAA', 'AA', 'A'];
   if (ovr >= 106) {
-    if (pref.includes('MLB') && rng.chance(0.86)) return 'MLB';
-    if (pref.includes('NPB') && rng.chance(0.65)) return 'NPB';
-    return pref[0] || 'MLB';
+    if (safePref.includes('MLB') && rng.chance(0.86)) return 'MLB';
+    if (safePref.includes('NPB') && rng.chance(0.65)) return 'NPB';
+    return safePref[0] || 'MLB';
   }
   if (ovr >= 92) {
-    if (pref.includes('MLB') && rng.chance(0.45)) return 'MLB';
-    if (pref.includes('NPB') && rng.chance(0.70)) return 'NPB';
-    if (pref.includes('AAA')) return 'AAA';
-    return pref[0] || 'AAA';
+    if (safePref.includes('MLB') && rng.chance(0.45)) return 'MLB';
+    if (safePref.includes('NPB') && rng.chance(0.70)) return 'NPB';
+    if (safePref.includes('AAA')) return 'AAA';
+    return safePref[0] || 'AAA';
   }
   if (ovr >= 80) {
-    const mid = pref.filter((l) => ['NPB', 'LIDOM', 'AAA', 'KBO', 'LVBP', 'LMP', 'LBPRC', 'CPBL', 'ABL'].includes(l));
+    const midAllowed = forbidKbo
+      ? ['NPB', 'LIDOM', 'AAA', 'LVBP', 'LMP', 'LBPRC', 'CPBL', 'ABL']
+      : ['NPB', 'LIDOM', 'AAA', 'KBO', 'LVBP', 'LMP', 'LBPRC', 'CPBL', 'ABL'];
+    const mid = safePref.filter((l) => midAllowed.includes(l));
     if (mid.length) return rng.pick(mid);
-    return rng.pick(pref);
+    return rng.pick(safePref);
   }
   if (ovr >= 70) {
-    const low = pref.filter((l) => ['CPBL', 'AA', 'ABL', 'LVBP', 'LMP', 'A'].includes(l));
+    const low = safePref.filter((l) => ['CPBL', 'AA', 'ABL', 'LVBP', 'LMP', 'A'].includes(l));
     if (low.length) return rng.pick(low);
-    return pref[pref.length - 1] || 'AA';
+    return safePref[safePref.length - 1] || 'AA';
   }
-  return pref.includes('A') ? 'A' : (pref[pref.length - 1] || 'A');
+  return safePref.includes('A') ? 'A' : (safePref[safePref.length - 1] || 'A');
 }
 
 function simulateWorldPlayerSeasonLine(rng, pos, leagueCode, ovr, year) {
@@ -204,8 +210,9 @@ function createWorldNationalPlayer(league, countryMeta, pos, ageOverride = null,
   const rng = league.rng;
   const age = ageOverride ?? rng.int(20, 33);
   const ovr = clamp(Math.round(countryMeta.baseOvr + rng.gaussian(0, 5.2)), 48, 138);
-  const lgCode = assignLeagueForWorldPlayer(countryMeta, ovr, rng);
+  const startYear = league.startYear || 2026;
   const curYear = yearForHist ?? league.year;
+  const lgCode = assignLeagueForWorldPlayer(countryMeta, ovr, rng, curYear, startYear);
   const used = new Set((league.worldNationalPlayers?.[countryMeta.name] || []).map((x) => x.name));
   const name = generateWorldPlayerName(rng, countryMeta.style, used);
 
@@ -214,7 +221,7 @@ function createWorldNationalPlayer(league, countryMeta, pos, ageOverride = null,
   const history = [];
   for (let y = curYear - priorYears + 1; y <= curYear; y++) {
     const pastOvr = clamp(Math.round(ovr - (curYear - y) * rng.float(-1.5, 2.0)), 45, 138);
-    const pastLg = assignLeagueForWorldPlayer(countryMeta, pastOvr, rng);
+    const pastLg = assignLeagueForWorldPlayer(countryMeta, pastOvr, rng, y, startYear);
     history.push(simulateWorldPlayerSeasonLine(rng, pos, pastLg, pastOvr, y));
   }
   const latest = history[history.length - 1];
@@ -281,7 +288,7 @@ export function advanceWorldNationalRosters(league) {
       // 국가 기준 전력 쪽으로 완만하게 수렴하면서 매년 미세하게 변동!
       const pull = (meta.baseOvr - p.ovr) * 0.08;
       p.ovr = clamp(Math.round(p.ovr + drift + pull), 45, 138);
-      p.league = assignLeagueForWorldPlayer(meta, p.ovr, rng);
+      p.league = assignLeagueForWorldPlayer(meta, p.ovr, rng, simYear, league.startYear || 2026);
       const line = simulateWorldPlayerSeasonLine(rng, p.pos, p.league, p.ovr, simYear);
       p.history = p.history || [];
       if (!p.history.some((h) => h.year === simYear)) {

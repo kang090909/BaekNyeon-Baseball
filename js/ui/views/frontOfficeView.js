@@ -456,12 +456,13 @@ export function renderOffseasonHub(league, uiState, simRuntime) {
               `;
             }
             return `
-              <div class="award-mini-card clickable" ${cur?.id ? `data-action="open-player" data-id="${cur.id}"` : ''}>
-                <div style="min-width:0">
-                  <div class="fs-11 text-sub">${esc(pa.shortLabel || pa.type.replace(/ 골든글러브| 골드글러브| 실버슬러거| 수비상/g, ''))}</div>
-                  <div class="fs-12 fw-700">${esc(cur?.name || '-')} <span class="fs-11 text-dim">${esc(tShort)}</span></div>
+              <div class="award-mini-card clickable" style="flex-direction:column;align-items:stretch;gap:3px" ${cur?.id ? `data-action="open-player" data-id="${cur.id}"` : ''}>
+                <div class="row-between" style="gap:4px">
+                  <span class="fs-10 text-sub" style="white-space:nowrap">${esc(pa.shortLabel || pa.type.replace(/ 골든글러브| 골드글러브| 실버슬러거| 수비상/g, ''))}</span>
+                  ${tShort ? `<span class="fs-10 text-dim" style="white-space:nowrap">${esc(tShort)}</span>` : ''}
                 </div>
-                <span class="fs-11 text-gold num">${esc(cur?.metric || '')}</span>
+                <div class="fs-12 fw-700" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(cur?.name || '-')}</div>
+                ${cur?.metric ? `<div class="fs-10 text-gold num" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(cur.metric)}</div>` : ''}
               </div>
             `;
           }).join('')}
