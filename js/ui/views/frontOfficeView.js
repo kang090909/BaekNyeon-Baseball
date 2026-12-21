@@ -14,6 +14,7 @@ import {
   fmtAvg,
   fmtEra,
   fmtWar,
+  renderPosBreakdownHtml,
   renderPotential,
   renderPosPill,
   renderCaptainCheck,
@@ -450,7 +451,7 @@ export function renderOffseasonHub(league, uiState, simRuntime) {
                   <div style="min-width:0">
                     <div class="fs-11 text-sub">${esc(pa.shortLabel || pa.type.replace(/ 골든글러브| 골드글러브| 실버슬러거| 수비상/g, ''))}</div>
                     ${cur ? `<div class="fs-12 fw-700">${esc(cur.name)} <span class="fs-11 text-dim">${esc(tShort)}</span></div>` : '<span class="tag red">미선정</span>'}
-                    ${cur?.posBreakdown ? `<div class="fs-10 text-blue">${esc(cur.posBreakdown)}</div>` : ''}
+                    ${cur?.posBreakdown ? `<div class="fs-10 text-blue" style="line-height:1.3">${renderPosBreakdownHtml(cur.posBreakdown)}</div>` : ''}
                   </div>
                   <span class="tag ${cur ? '' : 'gold'}">${cur ? '변경' : '선정'}</span>
                 </div>
@@ -463,7 +464,7 @@ export function renderOffseasonHub(league, uiState, simRuntime) {
                   ${tShort ? `<span class="fs-10 text-dim" style="white-space:nowrap">${esc(tShort)}</span>` : ''}
                 </div>
                 <div class="fs-12 fw-700" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(cur?.name || '-')}</div>
-                ${cur?.posBreakdown ? `<div class="fs-10 text-blue" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(cur.posBreakdown)}</div>` : ''}
+                ${cur?.posBreakdown ? `<div class="fs-10 text-blue" style="line-height:1.3">${renderPosBreakdownHtml(cur.posBreakdown)}</div>` : ''}
                 ${cur?.metric ? `<div class="fs-10 text-gold num" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(cur.metric)}</div>` : ''}
               </div>
             `;
@@ -1806,7 +1807,9 @@ function renderTradeCenter(league, uiState) {
   const userPicks = new Set(uiState.tradeUserPicks);
   const partnerPicks = new Set(uiState.tradePartnerPicks);
   const cashVal = Number(uiState.tradeCash || 0);
-  const isDeadlineDay = league.phase === 'REGULAR' && league.currentDay >= (league.getTradeDeadlineDay ? league.getTradeDeadlineDay() : 100);
+  const tradeDeadline = league.getTradeDeadlineDay ? league.getTradeDeadlineDay() : 100;
+  const isDeadlineDay = league.phase === 'REGULAR' && league.currentDay >= tradeDeadline;
+  const isPastTradeDeadline = (league.phase === 'REGULAR' && league.currentDay > tradeDeadline) || league.phase === 'POSTSEASON';
 
   const activeNegs = (league.pendingTrades || []).filter((n) => n.status !== 'COMPLETED').slice(0, 6);
   const hasActiveTradeReq = !uiState.counteringNegId && (league.pendingTrades || []).some((n) => ['PENDING', 'ACCEPTED', 'COUNTER'].includes(n.status));
@@ -2054,8 +2057,8 @@ function renderTradeCenter(league, uiState) {
           <div class="fs-11 text-dim">선수 ${pPlayerVal} + 픽 ${pPickVal} + 현금 ${pCashVal}</div>
         </div>
       </div>
-      <button class="btn btn-primary w-full mt-10" ${hasActiveTradeReq ? 'disabled' : ''} data-action="submit-trade">
-        ${uiState.counteringNegId ? '수정 역제안 보내기' : hasActiveTradeReq ? '진행 중인 트레이드 협상 있음' : '협상 제안'}
+      <button class="btn btn-primary w-full mt-10" ${(isPastTradeDeadline || hasActiveTradeReq) ? 'disabled' : ''} data-action="submit-trade">
+        ${isPastTradeDeadline ? '트레이드 마감' : uiState.counteringNegId ? '수정 역제안 보내기' : hasActiveTradeReq ? '진행 중인 트레이드 협상 있음' : '협상 제안'}
       </button>
     </div>
 

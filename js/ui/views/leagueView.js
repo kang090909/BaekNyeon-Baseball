@@ -1,5 +1,5 @@
 import { isPitcher, calcBattingMetrics, calcPitchingMetrics, getPitcherVeloRpm } from '../../engine/player.js';
-import { esc, fmtAvg, fmtEra, fmtWar, fmtShortPlayerName, renderTeamBadge, renderTeamLogo, renderBaseballField, renderPosPill, renderPotential } from '../helpers.js';
+import { esc, fmtAvg, fmtEra, fmtWar, fmtShortPlayerName, renderTeamBadge, renderTeamLogo, renderBaseballField, renderPosPill, renderPotential, renderPosBreakdownHtml } from '../helpers.js';
 import { renderPlayerPortrait } from '../portrait.js';
 
 export function renderLeagueView(league, uiState) {
@@ -348,7 +348,7 @@ export function renderLeagueView(league, uiState) {
                   ${tObj ? renderTeamLogo(tObj, 14) : ''}
                   <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(cur ? fmtShortPlayerName(pRef || cur) : '-')}</span>
                 </div>
-                ${cur?.posBreakdown ? `<div class="fs-10 text-blue" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(cur.posBreakdown)}</div>` : ''}
+                ${cur?.posBreakdown ? `<div class="fs-10 text-blue" style="line-height:1.3">${renderPosBreakdownHtml(cur.posBreakdown)}</div>` : ''}
                 ${cur?.metric ? `<div class="fs-10 text-gold num" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(cur.metric)}</div>` : ''}
               </div>
             `;

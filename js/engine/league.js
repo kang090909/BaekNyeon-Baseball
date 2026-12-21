@@ -47,6 +47,7 @@ import {
   commitAwardsToPlayers,
   auditAndBackfillHistoricalUtilityAwards,
   evaluateBatterAwardPositions,
+  formatPositionAwardMetric,
   archiveSeasonAndRetirements,
   generateGMReviewAndOffers,
   approvePostingTransfer,
@@ -224,8 +225,8 @@ export class League {
     // 기존 세이브에서 누락된 해외 국가대표·해외파 선수들의 과거 연도별 성적 자동 보충!
     backfillAllOverseasHistories(this);
 
-    // 기존 세이브의 과거 시즌 유틸리티 상 소급 선정 및 포지션 불일치 수상자 자동 감사·보정!
-    if ((this.awardUtilityMigrationVersion || 0) < 1) {
+    // 기존 세이브의 과거 시즌 유틸리티 상 소급 선정·엄격 감사 및 시상 지표 통일!
+    if ((this.awardUtilityMigrationVersion || 0) < 2) {
       auditAndBackfillHistoricalUtilityAwards(this);
     }
 
@@ -400,7 +401,7 @@ export class League {
     league.teamSeasonHistory = {};
     league.draftPickOwnership = {};
     league.overseasCareerLogicVersion = 3;
-    league.awardUtilityMigrationVersion = 1;
+    league.awardUtilityMigrationVersion = 2;
     league.miscRecords = {};
     league.liveStreaks = { batters: {}, pitchers: {}, teams: {} };
     league.seasonMilestonesAnnounced = {};
@@ -2551,9 +2552,14 @@ export class League {
     }
     const p = this.getPlayer(playerId);
     if (!p) return { ok: false, msg: '선수를 찾을 수 없습니다.' };
-    const metric = isPitcher(p.pos)
+    let metric = isPitcher(p.pos)
       ? `ERA ${calcPitchingMetrics(p.stats, p).era.toFixed(2)} · WAR ${(p.stats.war || 0).toFixed(1)}`
       : `OPS ${calcBattingMetrics(p.stats, p).ops.toFixed(3)} · WAR ${(p.stats.war || 0).toFixed(1)}`;
+    if (targetType === 'major' && targetKey === 'platinum') {
+      metric = formatPositionAwardMetric(p, p.stats, 'DEF', 'KBO');
+    } else if (targetType === 'major' && targetKey === 'jangHyoJo' && !isPitcher(p.pos)) {
+      metric = formatPositionAwardMetric(p, p.stats, 'SS', 'MLB');
+    }
     const card = { id: p.id, name: p.name, teamId: p.teamId, pos: p.pos, war: p.stats.war || 0, metric };
 
     if (targetType === 'major') {
@@ -2562,6 +2568,7 @@ export class League {
     }
     const pa = (aw.positionAwards || []).find((x) => x.key === targetKey);
     if (!pa) return { ok: false, msg: '해당 상 항목을 찾을 수 없습니다.' };
+    card.metric = formatPositionAwardMetric(p, p.stats, pa.category, aw.awardStyle || this.awardStyle || 'KBO');
     if (pa.pos === 'UT') {
       const ev = evaluateBatterAwardPositions(p, this.seasonGames || 144);
       card.posBreakdown = ev.posBreakdown || `${p.pos} ${p.stats?.g || 0}경기`;

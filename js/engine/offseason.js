@@ -71,6 +71,36 @@ export function formatPosGamesBreakdown(fieldMap) {
     .join(' · ');
 }
 
+export function formatPositionAwardMetric(p, statsOrRow, category, awardStyle = 'KBO') {
+  const st = statsOrRow || p?.stats || {};
+  const isDef = category === 'DEF' || (awardStyle === 'MLB' && category === 'GG');
+  if (isDef) {
+    let fpctVal = st.fpct;
+    if (fpctVal === undefined || fpctVal === null) {
+      if (p && !isPitcher(p.pos)) {
+        fpctVal = calcBattingMetrics(st, p).fpct;
+      } else {
+        const ch = (st.po || 0) + (st.ast || 0) + (st.err || 0);
+        fpctVal = ch > 0 ? ((st.po || 0) + (st.ast || 0)) / ch : 1.0;
+      }
+    }
+    const ast = Number(st.ast || 0);
+    const dWar = Number(st.dWar || 0).toFixed(2);
+    return `수비율 ${Number(fpctVal).toFixed(3)} · 보살 ${ast} · dWAR ${dWar}`;
+  }
+  if (category === 'SS') {
+    const bm = (!st.avg && !st.ops && p && !isPitcher(p.pos)) ? calcBattingMetrics(st, p) : null;
+    const avgNum = Number(st.avg ?? bm?.avg ?? 0);
+    const opsNum = Number(st.ops ?? bm?.ops ?? 0);
+    const avgStr = avgNum.toFixed(3).replace(/^0/, '');
+    return `타율 ${avgStr} · ${st.hr || 0}홈런 · OPS ${opsNum.toFixed(3)}`;
+  }
+  if (p?.pos === 'RP' && category === 'GG') {
+    return `${st.sv || 0}세 ${st.hld || 0}홀`;
+  }
+  return `WAR ${Number(st.war || 0).toFixed(1)}`;
+}
+
 export function evaluateBatterAwardPositions(p, seasonGames = 144, seasonRow = null) {
   const fieldMap = getSeasonFieldGamesMap(p, seasonRow);
   const entries = Object.entries(fieldMap)
@@ -84,8 +114,7 @@ export function evaluateBatterAwardPositions(p, seasonGames = 144, seasonRow = n
   const otherFieldG = Math.max(0, totalFieldG - topPosG);
   const secondPosG = entries[1]?.[1] || 0;
   const scale = (seasonGames || 144) / 144;
-  const minOtherForUtil = Math.max(5, Math.round(8 * scale));
-  const minOtherBonus = Math.max(15, Math.round(25 * scale));
+  const minOtherForUtil = Math.max(8, Math.round(12 * scale));
   const minSingleGamesFor = (pos) => Math.max(25, Math.round((pos === 'C' ? 52 : 64) * scale));
 
   // 단일 포지션 자격: 해당 포지션 출전 비율 70% 이상 + 최소 경기 수 충족! (예: 2루 80G + 외야 40G = 66.7% -> 2루수 후보 제외!)
@@ -106,10 +135,11 @@ export function evaluateBatterAwardPositions(p, seasonGames = 144, seasonRow = n
     return true;
   };
 
-  // 유틸리티 자격: 2개 이상 수비 포지션 출전 + (최다 포지션 비중 75% 미만 또는 부포지션 합산 25경기 이상)
+  // 유틸리티 엄격 자격: 2개 이상 수비 포지션 출전 + 최다 포지션 비중 70% 미만 (예: 150G 중 120G(80%)를 한 포지션에서 뛴 주전은 절대 유틸리티 불가!)
   const isStrictUtility = entries.length >= 2 && secondPosG >= minOtherForUtil && topShare < 0.70;
-  const isUtility = entries.length >= 2 && secondPosG >= minOtherForUtil && (topShare < 0.75 || otherFieldG >= minOtherBonus);
-  const hasMultiPos = entries.length >= 2 && secondPosG >= 3;
+  const isUtility = isStrictUtility;
+  const isNearUtility = entries.length >= 2 && secondPosG >= Math.max(6, Math.round(8 * scale)) && topShare < 0.75;
+  const hasMultiPos = entries.length >= 2 && secondPosG >= 5 && topShare < 0.80;
 
   return {
     fieldMap,
@@ -122,6 +152,7 @@ export function evaluateBatterAwardPositions(p, seasonGames = 144, seasonRow = n
     otherFieldG,
     isStrictUtility,
     isUtility,
+    isNearUtility,
     hasMultiPos,
     posBreakdown: formatPosGamesBreakdown(fieldMap),
     qualifiesSinglePos,
@@ -297,16 +328,21 @@ export function buildAwardNominees(league) {
 
   const getUtilityPool = (basePool) => {
     const minG = Math.max(25, Math.round(50 * (seasonGames / 144)));
+    // 1순위: 엄격 유틸리티 (최다 포지션 비중 70% 미만 + 50경기 이상)
     const utilMain = basePool.filter((p) => {
       const ev = getBatEval(p);
       return ev.isUtility && ev.totalFieldG >= minG;
     });
     if (utilMain.length >= 3) return utilMain;
+    // 2순위: 엄격 유틸리티 (최다 포지션 비중 70% 미만 전체)
     const utilAny = basePool.filter((p) => getBatEval(p).isUtility);
-    if (utilAny.length >= 2) return utilAny;
+    if (utilAny.length >= 1) return utilAny;
+    // 3순위: 준유틸리티 (최다 포지션 비중 75% 미만)
+    const nearUtil = basePool.filter((p) => getBatEval(p).isNearUtility);
+    if (nearUtil.length >= 1) return nearUtil;
+    // 4순위: 멀티포지션 (최다 포지션 비중 80% 미만 — 150G 중 120G 주전은 배제!)
     const multiAny = basePool.filter((p) => getBatEval(p).hasMultiPos);
     if (multiAny.length > 0) return multiAny;
-    // 극소수 폴백: 부포지션 보유 타자
     return basePool.filter((p) => (p.secondaryPositions || []).length > 0);
   };
 
@@ -362,35 +398,35 @@ export function buildAwardNominees(league) {
 
     // KBO 수비상: 규정타석/규정이닝/불펜55이닝 충족 + 실출장 포지션 기준 + 외야수 좌/중/우 분리 + 유틸리티 수비상!
     const defPitPool = qualifiedAwardPitchers.length ? qualifiedAwardPitchers : allPitchers;
-    pushPosAward('def_P', 'P', 'DEF', '투수 수비상', [...defPitPool].sort((a, b) => dWarPref(b) - dWarPref(a)), (p) => `dWAR ${(p.stats.dWar || 0).toFixed(2)}`);
+    pushPosAward('def_P', 'P', 'DEF', '투수 수비상', [...defPitPool].sort((a, b) => dWarPref(b) - dWarPref(a)), (p) => formatPositionAwardMetric(p, p.stats, 'DEF', 'KBO'));
     for (const pos of POSITIONS.BATTERS) {
       const qPos = getSinglePosPool(qualifiedAwardBatters, pos);
       const posPool = qPos.length ? qPos : getSinglePosPool(allBatters, pos);
-      pushPosAward(`def_${pos}`, pos, 'DEF', `${POS_AWARD_NAME[pos]} 수비상`, [...posPool].sort((a, b) => dWarPref(b) - dWarPref(a)), (p) => `dWAR ${(p.stats.dWar || 0).toFixed(2)}`);
+      pushPosAward(`def_${pos}`, pos, 'DEF', `${POS_AWARD_NAME[pos]} 수비상`, [...posPool].sort((a, b) => dWarPref(b) - dWarPref(a)), (p) => formatPositionAwardMetric(p, p.stats, 'DEF', 'KBO'));
     }
     const defUtilQual = getUtilityPool(qualifiedAwardBatters);
     const defUtilPool = defUtilQual.length >= 2 ? defUtilQual : getUtilityPool(allBatters);
-    pushPosAward('def_UT', 'UT', 'DEF', '유틸리티 수비상', [...defUtilPool].sort((a, b) => dWarPref(b) - dWarPref(a)), (p) => `dWAR ${(p.stats.dWar || 0).toFixed(2)}`, utilExtraFn);
+    pushPosAward('def_UT', 'UT', 'DEF', '유틸리티 수비상', [...defUtilPool].sort((a, b) => dWarPref(b) - dWarPref(a)), (p) => formatPositionAwardMetric(p, p.stats, 'DEF', 'KBO'), utilExtraFn);
   } else {
     // MLB 골드글러브: 규정타석/규정이닝/불펜55이닝 충족 + 실출장 포지션 기준 + 외야수 좌/중/우 분리 + 유틸리티 골드글러브!
     const ggPitPool = qualifiedAwardPitchers.length ? qualifiedAwardPitchers : allPitchers;
-    pushPosAward('mlb_gg_P', 'P', 'GG', '투수 골드글러브', [...ggPitPool].sort((a, b) => dWarPref(b) - dWarPref(a)), (p) => `dWAR ${(p.stats.dWar || 0).toFixed(2)}`);
+    pushPosAward('mlb_gg_P', 'P', 'GG', '투수 골드글러브', [...ggPitPool].sort((a, b) => dWarPref(b) - dWarPref(a)), (p) => formatPositionAwardMetric(p, p.stats, 'GG', 'MLB'));
     for (const pos of POSITIONS.BATTERS) {
       const qPos = getSinglePosPool(qualifiedAwardBatters, pos);
       const posPool = qPos.length ? qPos : getSinglePosPool(allBatters, pos);
-      pushPosAward(`mlb_gg_${pos}`, pos, 'GG', `${POS_AWARD_NAME[pos]} 골드글러브`, [...posPool].sort((a, b) => dWarPref(b) - dWarPref(a)), (p) => `dWAR ${(p.stats.dWar || 0).toFixed(2)}`);
+      pushPosAward(`mlb_gg_${pos}`, pos, 'GG', `${POS_AWARD_NAME[pos]} 골드글러브`, [...posPool].sort((a, b) => dWarPref(b) - dWarPref(a)), (p) => formatPositionAwardMetric(p, p.stats, 'GG', 'MLB'));
     }
     const mlbGgUtilQual = getUtilityPool(qualifiedAwardBatters);
     const mlbGgUtilPool = mlbGgUtilQual.length >= 2 ? mlbGgUtilQual : getUtilityPool(allBatters);
-    pushPosAward('mlb_gg_UT', 'UT', 'GG', '유틸리티 골드글러브', [...mlbGgUtilPool].sort((a, b) => dWarPref(b) - dWarPref(a)), (p) => `dWAR ${(p.stats.dWar || 0).toFixed(2)}`, utilExtraFn);
+    pushPosAward('mlb_gg_UT', 'UT', 'GG', '유틸리티 골드글러브', [...mlbGgUtilPool].sort((a, b) => dWarPref(b) - dWarPref(a)), (p) => formatPositionAwardMetric(p, p.stats, 'GG', 'MLB'), utilExtraFn);
 
     // MLB 실버슬러거: 실출장 포지션 기준 + 외야수 통합 3명 + 유틸리티 실버슬러거!
     for (const pos of ['C', '1B', '2B', '3B', 'SS']) {
       const pool = getSinglePosPool(allBatters, pos);
-      pushPosAward(`mlb_ss_${pos}`, pos, 'SS', `${POS_AWARD_NAME[pos]} 실버슬러거`, [...pool].sort((a, b) => bWarPref(b) - bWarPref(a)), (p) => `OPS ${calcBattingMetrics(p.stats, p).ops.toFixed(3)}`);
+      pushPosAward(`mlb_ss_${pos}`, pos, 'SS', `${POS_AWARD_NAME[pos]} 실버슬러거`, [...pool].sort((a, b) => bWarPref(b) - bWarPref(a)), (p) => formatPositionAwardMetric(p, p.stats, 'SS', 'MLB'));
     }
     const ssOfSorted = [...getIntegratedOFPool(allBatters)].sort((a, b) => bWarPref(b) - bWarPref(a));
-    const ssOfNominees = ssOfSorted.slice(0, 8).map((p) => toCard(p, `OPS ${calcBattingMetrics(p.stats, p).ops.toFixed(3)}`));
+    const ssOfNominees = ssOfSorted.slice(0, 8).map((p) => toCard(p, formatPositionAwardMetric(p, p.stats, 'SS', 'MLB')));
     for (let i = 0; i < 3; i++) {
       if (ssOfNominees[i]) {
         positionAwards.push({
@@ -406,7 +442,7 @@ export function buildAwardNominees(league) {
       }
     }
     const mlbSsUtilPool = getUtilityPool(allBatters);
-    pushPosAward('mlb_ss_UT', 'UT', 'SS', '유틸리티 실버슬러거', [...mlbSsUtilPool].sort((a, b) => bWarPref(b) - bWarPref(a)), (p) => `OPS ${calcBattingMetrics(p.stats, p).ops.toFixed(3)}`, utilExtraFn);
+    pushPosAward('mlb_ss_UT', 'UT', 'SS', '유틸리티 실버슬러거', [...mlbSsUtilPool].sort((a, b) => bWarPref(b) - bWarPref(a)), (p) => formatPositionAwardMetric(p, p.stats, 'SS', 'MLB'), utilExtraFn);
   }
 
   // Title holders
@@ -515,7 +551,7 @@ export function auditAndBackfillHistoricalUtilityAwards(league) {
   const report = { replaced: [], backfilled: [] };
   if (!league || !Array.isArray(league.leagueHistory) || league.leagueHistory.length === 0) {
     if (league) {
-      league.awardUtilityMigrationVersion = 1;
+      league.awardUtilityMigrationVersion = 2;
       league.utilityMigrationReport = report;
     }
     return report;
@@ -605,11 +641,7 @@ export function auditAndBackfillHistoricalUtilityAwards(league) {
       if (category === 'SS') return Number(x.row.bWar ?? x.row.war ?? 0) * dom;
       return Number(x.row.war || 0) * dom;
     };
-    const metricOf = (x, category) => {
-      if (category === 'DEF' || (style === 'MLB' && category === 'GG')) return `dWAR ${Number(x.row.dWar || 0).toFixed(2)}`;
-      if (category === 'SS') return `OPS ${Number(x.row.ops || 0).toFixed(3)}`;
-      return `WAR ${Number(x.row.war || 0).toFixed(1)}`;
-    };
+    const metricOf = (x, category) => formatPositionAwardMetric(x.p, x.row, category, style);
 
     // 1) 기존 단일 포지션/외야 수상자 중 유틸리티(출장 비율 70% 미만) 또는 포지션 불일치 수상자 감사 & 교체
     const usedOFByCat = new Map();
@@ -691,6 +723,7 @@ export function auditAndBackfillHistoricalUtilityAwards(league) {
       );
 
       let uPool = yearBatters.filter((x) => x.ev.isUtility);
+      if (uPool.length === 0) uPool = yearBatters.filter((x) => x.ev.isNearUtility);
       if (uPool.length === 0) uPool = yearBatters.filter((x) => x.ev.hasMultiPos);
       if (uPool.length === 0) {
         // 레거시 시즌(포지션별 출장기록 미보존): 부포지션 보유 타자 중 해당 카테고리 단일포지션 미수상 최상위 선수 선정
@@ -737,9 +770,77 @@ export function auditAndBackfillHistoricalUtilityAwards(league) {
         posBreakdown: breakdown
       });
     }
+
+    // 3) 기존 유틸리티 수상자 중 한 포지션 비중 70% 이상(예: 150G 중 120G) 주전이 잘못 뽑힌 경우 교정!
+    for (const pa of hist.positionAwards) {
+      if (!pa || pa.pos !== 'UT' || !pa.selected?.id) continue;
+      const curInfo = byId.get(pa.selected.id);
+      if (!curInfo) continue;
+      if (curInfo.ev.topShare >= 0.70) {
+        const cat = pa.category || (pa.key?.startsWith('mlb_ss_') ? 'SS' : pa.key?.startsWith('def_') ? 'DEF' : 'GG');
+        let uPool = yearBatters.filter((x) => x.ev.isUtility);
+        if (uPool.length === 0) uPool = yearBatters.filter((x) => x.ev.isNearUtility);
+        if (uPool.length === 0) uPool = yearBatters.filter((x) => x.ev.hasMultiPos);
+        if (uPool.length > 0) {
+          uPool.sort((a, b) => scoreEntry(b, cat) - scoreEntry(a, cat));
+          const repl = uPool[0];
+          if (repl && repl.p.id !== pa.selected.id) {
+            const oldName = pa.selected.name;
+            const badge = `${yr} ${pa.type}`;
+            removeAwardBadge(pa.selected.id, badge);
+            addAwardBadge(repl.p.id, badge);
+            pa.selected = {
+              id: repl.p.id,
+              name: repl.p.name,
+              teamId: repl.row.teamId || repl.p.primaryTeamId || repl.p.teamId || null,
+              pos: repl.p.pos,
+              war: Number(repl.row.war || 0),
+              metric: metricOf(repl, cat),
+              posBreakdown: repl.ev.posBreakdown
+            };
+            report.replaced.push({
+              year: yr,
+              type: pa.type,
+              oldName,
+              oldPosBreakdown: curInfo.ev.posBreakdown || curInfo.p.pos,
+              newName: repl.p.name,
+              newPos: repl.p.pos
+            });
+          }
+        }
+      }
+    }
+
+    // 4) 과거 시즌 모든 포지션 시상 지표 통일 (골드글러브/수비상: 수비율·보살·dWAR / 실버슬러거: 타율·홈런·OPS)
+    for (const pa of hist.positionAwards) {
+      if (!pa || !pa.selected?.id) continue;
+      const cat = pa.category || (pa.key?.startsWith('mlb_ss_') ? 'SS' : pa.key?.startsWith('def_') ? 'DEF' : 'GG');
+      if (cat === 'DEF' || (style === 'MLB' && cat === 'GG') || cat === 'SS') {
+        const pObj = allPlayerMap.get(pa.selected.id);
+        const sRow = pObj ? (pObj.history || []).find((h) => h && !h.isOverseas && Number(h.year) === Number(yr)) : null;
+        if (pObj && sRow) {
+          pa.selected.metric = formatPositionAwardMetric(pObj, sRow, cat, style);
+        }
+      }
+    }
   }
 
-  league.awardUtilityMigrationVersion = 1;
+  // 진행 중 오프시즌 시상식(AWARDS 단계)에 머물러 있는 세이브도 지표 통일!
+  if (league.offseason?.awards?.positionAwards) {
+    const liveStyle = league.offseason.awards.awardStyle || league.awardStyle || 'KBO';
+    for (const pa of league.offseason.awards.positionAwards) {
+      const cat = pa.category || (pa.key?.startsWith('mlb_ss_') ? 'SS' : pa.key?.startsWith('def_') ? 'DEF' : 'GG');
+      if (cat === 'DEF' || (liveStyle === 'MLB' && cat === 'GG') || cat === 'SS') {
+        for (const entry of [pa.selected, ...(pa.nominees || [])]) {
+          if (!entry?.id) continue;
+          const pObj = league.getPlayer(entry.id);
+          if (pObj) entry.metric = formatPositionAwardMetric(pObj, pObj.stats, cat, liveStyle);
+        }
+      }
+    }
+  }
+
+  league.awardUtilityMigrationVersion = 2;
   league.utilityMigrationReport = report;
   if (report.replaced.length > 0 || report.backfilled.length > 0) {
     const bfTxt = report.backfilled.length > 0 ? `과거 시즌 유틸리티 상 ${report.backfilled.length}건 소급 선정` : '';
@@ -3324,8 +3425,8 @@ export function submitTradeNegotiation(league, {
   existingNegId = null
 }) {
   const deadline = getTradeDeadlineDay(league);
-  if (league.phase === 'REGULAR' && league.currentDay > deadline) {
-    return { ok: false, msg: '트레이드 마감일이 지나 정규시즌 중 새 협상을 시작할 수 없습니다.' };
+  if ((league.phase === 'REGULAR' && league.currentDay > deadline) || league.phase === 'POSTSEASON') {
+    return { ok: false, msg: '트레이드 마감일이 지나 이번 시즌에는 새 트레이드 요청을 보낼 수 없습니다.' };
   }
   if (league.phase === 'REGULAR' && league.currentDay >= deadline && existingNegId) {
     return { ok: false, msg: '트레이드 마감일 당일에는 수정 역제안(카운터)이 불가하며 수락 또는 거절만 가능합니다.' };

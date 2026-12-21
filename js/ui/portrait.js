@@ -11,7 +11,7 @@ import {
   ASIA_QUARTER_NAMES
 } from '../data/constants.js';
 
-const PORTRAIT_VER = 'v=71';
+const PORTRAIT_VER = 'v=72';
 
 function hashString(str) {
   let h = 2166136261 >>> 0;

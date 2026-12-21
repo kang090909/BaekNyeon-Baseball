@@ -42,6 +42,14 @@ export function fmtWar(v) {
   return n.toFixed(1);
 }
 
+// 유틸리티 포지션 출장 내역: 1~3번째 포지션은 1열, 4번째 포지션부터는 2열로 깔끔히 줄바꿈!
+export function renderPosBreakdownHtml(posBreakdown) {
+  if (!posBreakdown) return '';
+  const parts = String(posBreakdown).split(' · ').map((s) => s.trim()).filter(Boolean);
+  if (parts.length <= 3) return esc(parts.join(' · '));
+  return `${esc(parts.slice(0, 3).join(' · '))}<br>${esc(parts.slice(3).join(' · '))}`;
+}
+
 // Pure S / A / B / C / D / E grade class (NO +/-!)
 export function gradeClass(g) {
   const clean = String(g || 'C').replace(/[+-]/g, '');
@@ -92,13 +100,13 @@ export function fmtShortPlayerName(playerOrName, isForeignHint = false) {
 
 export function renderTeamLogo(team, size = 20) {
   if (!team) return `<span class="tag" style="padding:0 4px;font-size:9px">FA</span>`;
-  return `<img class="team-logo-inline" src="./assets/logos/${esc(team.id)}.png?v=71" alt="${esc(team.short)}" title="${esc(team.fullName)}" style="width:${size}px;height:${size}px" loading="lazy" />`;
+  return `<img class="team-logo-inline" src="./assets/logos/${esc(team.id)}.png?v=72" alt="${esc(team.short)}" title="${esc(team.fullName)}" style="width:${size}px;height:${size}px" loading="lazy" />`;
 }
 
 export function renderTeamBadge(team, small = false) {
   if (!team) return `<span class="team-badge ${small ? 'sm' : ''}" style="background:#334155">FA</span>`;
   const sz = small ? 22 : 34;
-  return `<span class="team-logo-wrap ${small ? 'sm' : ''}" title="${esc(team.fullName)}"><img class="team-logo-img" src="./assets/logos/${esc(team.id)}.png?v=71" alt="${esc(team.short)}" width="${sz}" height="${sz}" /></span>`;
+  return `<span class="team-logo-wrap ${small ? 'sm' : ''}" title="${esc(team.fullName)}"><img class="team-logo-img" src="./assets/logos/${esc(team.id)}.png?v=72" alt="${esc(team.short)}" width="${sz}" height="${sz}" /></span>`;
 }
 
 export function renderPosPill(pos) {

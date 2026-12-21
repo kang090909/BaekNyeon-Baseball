@@ -3,7 +3,7 @@ import { League } from '../engine/league.js';
 import { calcOVR, isPitcher, calcBattingMetrics, calcPitchingMetrics } from '../engine/player.js';
 import { evaluateBatterAwardPositions } from '../engine/offseason.js';
 import { createBingoPuzzle, submitBingoGuess } from '../engine/bingo.js';
-import { esc, fmtMoney, fmtAvg, fmtEra, fmtWar, renderTeamBadge, renderTeamLogo, renderPosPill, renderPotential, renderAttrBar } from './helpers.js';
+import { esc, fmtMoney, fmtAvg, fmtEra, fmtWar, renderTeamBadge, renderTeamLogo, renderPosPill, renderPotential, renderAttrBar, renderPosBreakdownHtml } from './helpers.js';
 import { renderPlayerPortrait, renderMysteryPortrait } from './portrait.js';
 import { renderFrontOfficeView, renderOffseasonHub, renderFAInterestCircle } from './views/frontOfficeView.js';
 import { renderRosterView } from './views/rosterView.js';
@@ -12,7 +12,7 @@ import { renderLeagueView } from './views/leagueView.js';
 import { renderHistoryView, renderBingoSearchResultsHtml } from './views/historyView.js';
 import { renderPlayerModal } from './views/playerModal.js';
 
-const CACHE_VERSION = 'baeknyeon-baseball-v71';
+const CACHE_VERSION = 'baeknyeon-baseball-v72';
 
 const uiState = {
   tab: 'match',
@@ -145,7 +145,7 @@ if ('serviceWorker' in navigator) {
     window.location.reload();
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js?v=71').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=72').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   });
@@ -1602,7 +1602,7 @@ function renderAwardRosterPickerModal(league, picker) {
     const utilPosLine = isUtilityAward && !isPitcher(p.pos)
       ? (() => {
           const ev = evaluateBatterAwardPositions(p, league.seasonGames || 144);
-          return ev.posBreakdown ? `<div class="fs-11 text-blue fw-700">출장: ${esc(ev.posBreakdown)}</div>` : '';
+          return ev.posBreakdown ? `<div class="fs-11 text-blue fw-700" style="line-height:1.35">출장: ${renderPosBreakdownHtml(ev.posBreakdown)}</div>` : '';
         })()
       : '';
     if (isDefenseAward) {
