@@ -15,6 +15,7 @@ import {
   fmtEra,
   fmtWar,
   renderPosBreakdownHtml,
+  sortPositionAwardsForDisplay,
   renderPotential,
   renderPosPill,
   renderCaptainCheck,
@@ -374,12 +375,12 @@ export function renderOffseasonHub(league, uiState, simRuntime) {
     const tab2Label = isMLB ? '실버슬러거' : '수비상';
     const activeTabKey = posAwardTab === tab2Key ? tab2Key : 'GG';
 
-    const tabAwards = posAwards.filter((pa) => {
+    const tabAwards = sortPositionAwardsForDisplay(posAwards.filter((pa) => {
       if (pa.category) return pa.category === activeTabKey;
       if (activeTabKey === 'SS') return pa.key?.startsWith('mlb_ss_');
       if (activeTabKey === 'DEF') return pa.key?.startsWith('def_');
       return pa.key?.startsWith('gg_') || pa.key?.startsWith('mlb_gg_');
-    });
+    }));
 
     const fieldSlots = {};
     for (const pa of tabAwards) {

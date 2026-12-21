@@ -1,5 +1,5 @@
 import { isPitcher, calcBattingMetrics, calcPitchingMetrics, getPitcherVeloRpm } from '../../engine/player.js';
-import { esc, fmtAvg, fmtEra, fmtWar, fmtShortPlayerName, renderTeamBadge, renderTeamLogo, renderBaseballField, renderPosPill, renderPotential, renderPosBreakdownHtml } from '../helpers.js';
+import { esc, fmtAvg, fmtEra, fmtWar, fmtShortPlayerName, renderTeamBadge, renderTeamLogo, renderBaseballField, renderPosPill, renderPotential, renderPosBreakdownHtml, sortPositionAwardsForDisplay } from '../helpers.js';
 import { renderPlayerPortrait } from '../portrait.js';
 
 export function renderLeagueView(league, uiState) {
@@ -265,12 +265,12 @@ export function renderLeagueView(league, uiState) {
     const tab2Label = isMLB ? '실버슬러거' : '수비상';
     const activeTabKey = uiState.leagueAwardPosTab === tab2Key ? tab2Key : 'GG';
 
-    const tabAwards = posAwards.filter((pa) => {
+    const tabAwards = sortPositionAwardsForDisplay(posAwards.filter((pa) => {
       if (pa.category) return pa.category === activeTabKey;
       if (activeTabKey === 'SS') return pa.key?.startsWith('mlb_ss_');
       if (activeTabKey === 'DEF') return pa.key?.startsWith('def_');
       return pa.key?.startsWith('gg_') || pa.key?.startsWith('mlb_gg_');
-    });
+    }));
 
     const fieldSlots = {};
     for (const pa of tabAwards) {

@@ -396,9 +396,7 @@ export function buildAwardNominees(league) {
     const ggUtilPool = getUtilityPool(allBatters);
     pushPosAward('gg_UT', 'UT', 'GG', '유틸리티 골든글러브', [...ggUtilPool].sort((a, b) => warPref(b) - warPref(a)), (p) => `WAR ${(p.stats.war || 0).toFixed(1)}`, utilExtraFn);
 
-    // KBO 수비상: 규정타석/규정이닝/불펜55이닝 충족 + 실출장 포지션 기준 + 외야수 좌/중/우 분리 + 유틸리티 수비상!
-    const defPitPool = qualifiedAwardPitchers.length ? qualifiedAwardPitchers : allPitchers;
-    pushPosAward('def_P', 'P', 'DEF', '투수 수비상', [...defPitPool].sort((a, b) => dWarPref(b) - dWarPref(a)), (p) => formatPositionAwardMetric(p, p.stats, 'DEF', 'KBO'));
+    // KBO 수비상: 규정타석/규정이닝/불펜55이닝 충족 + 실출장 포지션 기준 + 외야수 좌/중/우 분리 + 유틸리티 수비상 + 투수 맨 뒤!
     for (const pos of POSITIONS.BATTERS) {
       const qPos = getSinglePosPool(qualifiedAwardBatters, pos);
       const posPool = qPos.length ? qPos : getSinglePosPool(allBatters, pos);
@@ -407,10 +405,10 @@ export function buildAwardNominees(league) {
     const defUtilQual = getUtilityPool(qualifiedAwardBatters);
     const defUtilPool = defUtilQual.length >= 2 ? defUtilQual : getUtilityPool(allBatters);
     pushPosAward('def_UT', 'UT', 'DEF', '유틸리티 수비상', [...defUtilPool].sort((a, b) => dWarPref(b) - dWarPref(a)), (p) => formatPositionAwardMetric(p, p.stats, 'DEF', 'KBO'), utilExtraFn);
+    const defPitPool = qualifiedAwardPitchers.length ? qualifiedAwardPitchers : allPitchers;
+    pushPosAward('def_P', 'P', 'DEF', '투수 수비상', [...defPitPool].sort((a, b) => dWarPref(b) - dWarPref(a)), (p) => formatPositionAwardMetric(p, p.stats, 'DEF', 'KBO'));
   } else {
-    // MLB 골드글러브: 규정타석/규정이닝/불펜55이닝 충족 + 실출장 포지션 기준 + 외야수 좌/중/우 분리 + 유틸리티 골드글러브!
-    const ggPitPool = qualifiedAwardPitchers.length ? qualifiedAwardPitchers : allPitchers;
-    pushPosAward('mlb_gg_P', 'P', 'GG', '투수 골드글러브', [...ggPitPool].sort((a, b) => dWarPref(b) - dWarPref(a)), (p) => formatPositionAwardMetric(p, p.stats, 'GG', 'MLB'));
+    // MLB 골드글러브: 규정타석/규정이닝/불펜55이닝 충족 + 실출장 포지션 기준 + 외야수 좌/중/우 분리 + 유틸리티 골드글러브 + 투수 맨 뒤!
     for (const pos of POSITIONS.BATTERS) {
       const qPos = getSinglePosPool(qualifiedAwardBatters, pos);
       const posPool = qPos.length ? qPos : getSinglePosPool(allBatters, pos);
@@ -419,6 +417,8 @@ export function buildAwardNominees(league) {
     const mlbGgUtilQual = getUtilityPool(qualifiedAwardBatters);
     const mlbGgUtilPool = mlbGgUtilQual.length >= 2 ? mlbGgUtilQual : getUtilityPool(allBatters);
     pushPosAward('mlb_gg_UT', 'UT', 'GG', '유틸리티 골드글러브', [...mlbGgUtilPool].sort((a, b) => dWarPref(b) - dWarPref(a)), (p) => formatPositionAwardMetric(p, p.stats, 'GG', 'MLB'), utilExtraFn);
+    const ggPitPool = qualifiedAwardPitchers.length ? qualifiedAwardPitchers : allPitchers;
+    pushPosAward('mlb_gg_P', 'P', 'GG', '투수 골드글러브', [...ggPitPool].sort((a, b) => dWarPref(b) - dWarPref(a)), (p) => formatPositionAwardMetric(p, p.stats, 'GG', 'MLB'));
 
     // MLB 실버슬러거: 실출장 포지션 기준 + 외야수 통합 3명 + 유틸리티 실버슬러거!
     for (const pos of ['C', '1B', '2B', '3B', 'SS']) {
