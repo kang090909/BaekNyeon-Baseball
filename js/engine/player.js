@@ -23,6 +23,7 @@ export function createEmptyStats(year, teamId) {
     g: 0, dhG: 0, pa: 0, ab: 0, h: 0, d2: 0, d3: 0, hr: 0,
     r: 0, rbi: 0, bb: 0, so: 0, sb: 0, cs: 0, sf: 0, hbp: 0,
     po: 0, ast: 0, err: 0,
+    posGames: {},
     // Pitching
     pg: 0, gs: 0, outs: 0, w: 0, l: 0, sv: 0, hld: 0,
     er: 0, ra: 0, ph: 0, phr: 0, pbb: 0, pso: 0, phbp: 0, wp: 0,

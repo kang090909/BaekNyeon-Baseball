@@ -661,6 +661,9 @@ export function simulateGame({
     if (awaySP) { awaySP.stats.pg += 1; awaySP.stats.gs += 1; }
     for (const s of homeDepth.lineup) {
       s.player.stats.g += 1;
+      s.player.stats.posGames = s.player.stats.posGames || {};
+      const fp = s.fieldPos || s.player.pos;
+      if (fp) s.player.stats.posGames[fp] = (s.player.stats.posGames[fp] || 0) + 1;
       if (s.fieldPos === 'DH') {
         s.player.stats.dhG = (s.player.stats.dhG || 0) + 1;
       } else if (s.fieldPos) {
@@ -670,6 +673,9 @@ export function simulateGame({
     }
     for (const s of awayDepth.lineup) {
       s.player.stats.g += 1;
+      s.player.stats.posGames = s.player.stats.posGames || {};
+      const fp = s.fieldPos || s.player.pos;
+      if (fp) s.player.stats.posGames[fp] = (s.player.stats.posGames[fp] || 0) + 1;
       if (s.fieldPos === 'DH') {
         s.player.stats.dhG = (s.player.stats.dhG || 0) + 1;
       } else if (s.fieldPos) {

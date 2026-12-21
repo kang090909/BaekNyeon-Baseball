@@ -1,6 +1,7 @@
 import { LEAGUE_TEAMS, OFFSEASON_PHASES, SEASON_GAME_OPTIONS, SIM_STYLES } from '../data/constants.js';
 import { League } from '../engine/league.js';
 import { calcOVR, isPitcher, calcBattingMetrics, calcPitchingMetrics } from '../engine/player.js';
+import { evaluateBatterAwardPositions } from '../engine/offseason.js';
 import { createBingoPuzzle, submitBingoGuess } from '../engine/bingo.js';
 import { esc, fmtMoney, fmtAvg, fmtEra, fmtWar, renderTeamBadge, renderTeamLogo, renderPosPill, renderPotential, renderAttrBar } from './helpers.js';
 import { renderPlayerPortrait, renderMysteryPortrait } from './portrait.js';
@@ -11,7 +12,7 @@ import { renderLeagueView } from './views/leagueView.js';
 import { renderHistoryView, renderBingoSearchResultsHtml } from './views/historyView.js';
 import { renderPlayerModal } from './views/playerModal.js';
 
-const CACHE_VERSION = 'baeknyeon-baseball-v70';
+const CACHE_VERSION = 'baeknyeon-baseball-v71';
 
 const uiState = {
   tab: 'match',
@@ -144,7 +145,7 @@ if ('serviceWorker' in navigator) {
     window.location.reload();
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js?v=70').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=71').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   });
@@ -1157,6 +1158,19 @@ function renderManagerModal(league, managerId) {
   const totalPct = (totalW + totalL) > 0 ? (totalW / (totalW + totalL)).toFixed(3) : '.000';
   const ksCount = Math.max(m.championships || 0, rows.filter((r) => r.ksChamp).length);
   const regCount = rows.filter((r) => r.regChamp).length;
+  const moyYearSet = new Set();
+  for (const a of m.awards || []) {
+    const match = String(a || '').match(/^(\d{4})\s+올해의 감독상/);
+    if (match) moyYearSet.add(Number(match[1]));
+  }
+  for (const h of league.leagueHistory || []) {
+    const ma = h?.managerAward;
+    if (!ma) continue;
+    const byId = ma.id && ma.id === m.id;
+    const byName = !ma.id && m.name && String(ma.name || '').startsWith(m.name);
+    if (byId || byName) moyYearSet.add(Number(h.year));
+  }
+  const moyYears = [...moyYearSet].filter((y) => y > 0).sort((a, b) => a - b);
   const isRetired = !!(m.retired || (league.retiredManagers || []).some((x) => x.id === m.id));
   const statusBadge = isRetired
     ? '<span class="tag">은퇴</span>'
@@ -1177,12 +1191,23 @@ function renderManagerModal(league, managerId) {
                 <span class="tag blue">${esc(m.styleName || '')}</span>
                 ${m.isFormerPlayer ? '<span class="tag gold">KBO 선수 출신</span>' : ''}
               </div>
-              <div class="fs-11 text-sub">${m.age}세 · 통산 ${totalW}승 ${totalL}패${totalD ? ` ${totalD}무` : ''} (${totalPct}) · 우승 ${ksCount}회 · 정규1위 ${regCount}회</div>
+              <div class="fs-11 text-sub">${m.age}세 · 통산 ${totalW}승 ${totalL}패${totalD ? ` ${totalD}무` : ''} (${totalPct}) · 우승 ${ksCount}회 · 정규1위 ${regCount}회${moyYears.length ? ` · 감독상 ${moyYears.length}회` : ''}</div>
             </div>
           </div>
           <button class="close-btn" data-action="close-manager">✕</button>
         </div>
         <div class="modal-body">
+          ${moyYears.length > 0 ? `
+            <div class="card gold-border" style="padding:9px 12px">
+              <div class="row-between mb-6">
+                <span class="fs-12 fw-700 text-gold">🏆 올해의 감독상 수상 내역</span>
+                <span class="tag gold">${moyYears.length}회 수상</span>
+              </div>
+              <div class="chip-row" style="margin-bottom:0">
+                ${moyYears.map((y) => `<span class="tag gold">${y}년 올해의 감독상</span>`).join('')}
+              </div>
+            </div>
+          ` : ''}
           ${m.formerPlayerId ? `
             <div class="card gold-border" style="padding:10px 12px">
               <div class="row-between" style="gap:8px">
@@ -1522,11 +1547,25 @@ function renderAwardRosterPickerModal(league, picker) {
   const filterPos = picker.filterPos || 'ALL';
   const showAllPos = !!picker.showAllPos || filterPos === 'ALL';
 
+  const isUtilityAward = filterPos === 'UT' || String(picker.targetKey || '').endsWith('_UT');
   const matchesPos = (p) => {
     if (showAllPos || filterPos === 'ALL') return true;
     if (filterPos === 'P') return isPitcher(p.pos);
     if (filterPos === 'BAT') return !isPitcher(p.pos);
-    if (filterPos === 'OF') return ['LF', 'CF', 'RF'].includes(p.pos);
+    if (filterPos === 'UT') {
+      if (isPitcher(p.pos)) return false;
+      const ev = evaluateBatterAwardPositions(p, league.seasonGames || 144);
+      return ev.isUtility || ev.hasMultiPos || (p.secondaryPositions || []).length > 0;
+    }
+    if (filterPos === 'OF') {
+      if (isPitcher(p.pos)) return false;
+      const ev = evaluateBatterAwardPositions(p, league.seasonGames || 144);
+      return ev.qualifiesIntegratedOF(false) || (['LF', 'CF', 'RF'].includes(p.pos) && !ev.isStrictUtility);
+    }
+    if (!isPitcher(p.pos)) {
+      const ev = evaluateBatterAwardPositions(p, league.seasonGames || 144);
+      return ev.qualifiesSinglePos(filterPos, false) || (p.pos === filterPos && !ev.isStrictUtility);
+    }
     return p.pos === filterPos;
   };
 
@@ -1560,16 +1599,23 @@ function renderAwardRosterPickerModal(league, picker) {
   }
 
   const formatStatHtml = (p) => {
+    const utilPosLine = isUtilityAward && !isPitcher(p.pos)
+      ? (() => {
+          const ev = evaluateBatterAwardPositions(p, league.seasonGames || 144);
+          return ev.posBreakdown ? `<div class="fs-11 text-blue fw-700">출장: ${esc(ev.posBreakdown)}</div>` : '';
+        })()
+      : '';
     if (isDefenseAward) {
       const ch = (p.stats.po || 0) + (p.stats.ast || 0) + (p.stats.err || 0);
       const fpct = isPitcher(p.pos)
         ? (ch > 0 ? (((p.stats.po || 0) + (p.stats.ast || 0)) / ch).toFixed(3) : '1.000')
         : calcBattingMetrics(p.stats, p).fpct.toFixed(3);
-      return `<div class="fs-11 text-gold num">수비율 ${fpct} · 보살 ${p.stats.ast || 0} · dWAR ${fmtWar(p.stats.dWar)}</div>`;
+      return `${utilPosLine}<div class="fs-11 text-gold num">수비율 ${fpct} · 보살 ${p.stats.ast || 0} · dWAR ${fmtWar(p.stats.dWar)}</div>`;
     }
     if (isOffenseAward && !isPitcher(p.pos)) {
       const m = calcBattingMetrics(p.stats, p);
       return `
+        ${utilPosLine}
         <div class="fs-11 text-gold num">타율 ${fmtAvg(m.avg)} · ${p.stats.hr || 0}홈런 · ${p.stats.rbi || 0}타점</div>
         <div class="fs-11 text-sub num">OPS ${m.ops.toFixed(3)} · wRC+ ${m.wrcPlus || 0} · bWAR ${fmtWar(p.stats.bWar)}</div>
       `;
@@ -1579,7 +1625,7 @@ function renderAwardRosterPickerModal(league, picker) {
       return `<div class="fs-11 text-gold num">${p.stats.w}승 ${p.stats.l}패 ${p.stats.hld}홀 ${p.stats.sv}세 · ERA ${fmtEra(m.era)} · ${p.stats.pso}K · WAR ${fmtWar(p.stats.war)}</div>`;
     }
     const m = calcBattingMetrics(p.stats, p);
-    return `<div class="fs-11 text-gold num">타율 ${fmtAvg(m.avg)} · ${p.stats.hr}홈런 ${p.stats.rbi}타점 · OPS ${m.ops.toFixed(3)} · dWAR ${fmtWar(p.stats.dWar)} · WAR ${fmtWar(p.stats.war)}</div>`;
+    return `${utilPosLine}<div class="fs-11 text-gold num">타율 ${fmtAvg(m.avg)} · ${p.stats.hr}홈런 ${p.stats.rbi}타점 · OPS ${m.ops.toFixed(3)} · dWAR ${fmtWar(p.stats.dWar)} · WAR ${fmtWar(p.stats.war)}</div>`;
   };
 
   return `

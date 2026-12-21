@@ -383,7 +383,7 @@ export function renderOffseasonHub(league, uiState, simRuntime) {
     const fieldSlots = {};
     for (const pa of tabAwards) {
       const slotPos = pa.fieldSlot || ((pa.pos === 'SP' || pa.pos === 'P') ? 'P' : pa.pos);
-      if (!slotPos || slotPos === 'RP') continue;
+      if (!slotPos || slotPos === 'RP' || slotPos === 'UT') continue;
       const cur = pa.selected;
       const posFilter = pa.pos || inferPosFilter(pa.key);
       const tShort = cur?.teamId ? league.getTeam(cur.teamId)?.short : '';
@@ -450,6 +450,7 @@ export function renderOffseasonHub(league, uiState, simRuntime) {
                   <div style="min-width:0">
                     <div class="fs-11 text-sub">${esc(pa.shortLabel || pa.type.replace(/ 골든글러브| 골드글러브| 실버슬러거| 수비상/g, ''))}</div>
                     ${cur ? `<div class="fs-12 fw-700">${esc(cur.name)} <span class="fs-11 text-dim">${esc(tShort)}</span></div>` : '<span class="tag red">미선정</span>'}
+                    ${cur?.posBreakdown ? `<div class="fs-10 text-blue">${esc(cur.posBreakdown)}</div>` : ''}
                   </div>
                   <span class="tag ${cur ? '' : 'gold'}">${cur ? '변경' : '선정'}</span>
                 </div>
@@ -462,6 +463,7 @@ export function renderOffseasonHub(league, uiState, simRuntime) {
                   ${tShort ? `<span class="fs-10 text-dim" style="white-space:nowrap">${esc(tShort)}</span>` : ''}
                 </div>
                 <div class="fs-12 fw-700" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(cur?.name || '-')}</div>
+                ${cur?.posBreakdown ? `<div class="fs-10 text-blue" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(cur.posBreakdown)}</div>` : ''}
                 ${cur?.metric ? `<div class="fs-10 text-gold num" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(cur.metric)}</div>` : ''}
               </div>
             `;

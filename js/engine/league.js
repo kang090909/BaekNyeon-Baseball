@@ -45,6 +45,8 @@ import {
 import {
   buildAwardNominees,
   commitAwardsToPlayers,
+  auditAndBackfillHistoricalUtilityAwards,
+  evaluateBatterAwardPositions,
   archiveSeasonAndRetirements,
   generateGMReviewAndOffers,
   approvePostingTransfer,
@@ -222,6 +224,11 @@ export class League {
     // 기존 세이브에서 누락된 해외 국가대표·해외파 선수들의 과거 연도별 성적 자동 보충!
     backfillAllOverseasHistories(this);
 
+    // 기존 세이브의 과거 시즌 유틸리티 상 소급 선정 및 포지션 불일치 수상자 자동 감사·보정!
+    if ((this.awardUtilityMigrationVersion || 0) < 1) {
+      auditAndBackfillHistoricalUtilityAwards(this);
+    }
+
     // 아무 기록에도 남지 않은 은퇴 선수 데이터 정리 (한 번이라도 기록된 선수는 영구 보존)
     this.pruneUnrecordedRetiredArchive();
 
@@ -393,6 +400,7 @@ export class League {
     league.teamSeasonHistory = {};
     league.draftPickOwnership = {};
     league.overseasCareerLogicVersion = 3;
+    league.awardUtilityMigrationVersion = 1;
     league.miscRecords = {};
     league.liveStreaks = { batters: {}, pitchers: {}, teams: {} };
     league.seasonMilestonesAnnounced = {};
@@ -2554,6 +2562,11 @@ export class League {
     }
     const pa = (aw.positionAwards || []).find((x) => x.key === targetKey);
     if (!pa) return { ok: false, msg: '해당 상 항목을 찾을 수 없습니다.' };
+    if (pa.pos === 'UT') {
+      const ev = evaluateBatterAwardPositions(p, this.seasonGames || 144);
+      card.posBreakdown = ev.posBreakdown || `${p.pos} ${p.stats?.g || 0}경기`;
+      card.posGames = { ...ev.fieldMap };
+    }
     // 외야수 통합 3명 부문(KBO 골든글러브 · MLB 실버슬러거)은 동일 선수 중복 수상 방지!
     if (pa.pos === 'OF') {
       const dup = (aw.positionAwards || []).find((x) => x.key !== pa.key && x.category === pa.category && x.pos === 'OF' && x.selected?.id === p.id);

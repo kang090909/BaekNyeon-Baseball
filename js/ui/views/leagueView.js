@@ -116,7 +116,6 @@ export function renderLeagueView(league, uiState) {
             <span class="fs-11 text-dim">${snap.year} 로스터</span>
           </div>
           <div class="row" style="gap:4px">
-            <button class="btn btn-secondary btn-xs" style="padding:2px 6px;font-size:10px" data-action="open-club" data-id="${selTeam.id}">역대기록</button>
             <select class="chip" style="padding:2px 6px;font-size:10px" data-action="change-ui" data-key="lbTeamId">
               ${league.teams.map((t) => `<option value="${t.id}" ${t.id === selTeamId ? 'selected' : ''}>${esc(t.short)}</option>`).join('')}
             </select>
@@ -276,7 +275,7 @@ export function renderLeagueView(league, uiState) {
     const fieldSlots = {};
     for (const pa of tabAwards) {
       const slotPos = pa.fieldSlot || ((pa.pos === 'SP' || pa.pos === 'P') ? 'P' : pa.pos);
-      if (!slotPos || slotPos === 'RP') continue;
+      if (!slotPos || slotPos === 'RP' || slotPos === 'UT') continue;
       const cur = pa.selected;
       const pRef = cur?.id ? league.getPlayer(cur.id) : null;
       const tObj = cur?.teamId ? league.getTeam(cur.teamId) : null;
@@ -349,6 +348,7 @@ export function renderLeagueView(league, uiState) {
                   ${tObj ? renderTeamLogo(tObj, 14) : ''}
                   <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(cur ? fmtShortPlayerName(pRef || cur) : '-')}</span>
                 </div>
+                ${cur?.posBreakdown ? `<div class="fs-10 text-blue" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(cur.posBreakdown)}</div>` : ''}
                 ${cur?.metric ? `<div class="fs-10 text-gold num" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(cur.metric)}</div>` : ''}
               </div>
             `;
