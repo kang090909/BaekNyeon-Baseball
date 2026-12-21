@@ -392,6 +392,7 @@ export class League {
     league.foreignSignCooldownDays = 0;
     league.teamSeasonHistory = {};
     league.draftPickOwnership = {};
+    league.overseasCareerLogicVersion = 3;
     league.miscRecords = {};
     league.liveStreaks = { batters: {}, pitchers: {}, teams: {} };
     league.seasonMilestonesAnnounced = {};

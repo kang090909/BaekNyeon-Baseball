@@ -735,28 +735,261 @@ export function generateAmateurStats(rng, player) {
   return `${level} ${g}G · 타율 ${avg.toFixed(3)} · ${hr}홈런 · ${rbi}타점 · ${sb}도루`;
 }
 
-function pickOverseasLeagueForYear(player, yearIdx, totalYears, rng) {
-  if (player.isAsiaQuarter) {
-    const c = player.originCountry || player.country;
-    if (c === '일본') {
-      if (yearIdx === 0 && rng.chance(0.55)) return 'NPB2군';
-      return rng.chance(0.65) ? 'NPB' : 'NPB2군';
-    }
-    if (c === '대만') return rng.chance(0.82) ? 'CPBL' : 'NPB2군';
-    return rng.chance(0.75) ? 'ABL' : 'AA';
+function evalOverseasPrevPerf(prevStats, isPit) {
+  if (!prevStats) return 'AVG';
+  if (isPit) {
+    const era = Number(prevStats.era ?? 4.10);
+    if (era <= 2.15) return 'MONSTER';
+    if (era <= 2.65) return 'ELITE';
+    if (era <= 3.30) return 'GOOD';
+    if (era >= 5.60) return 'COLLAPSE';
+    if (era >= 5.05) return 'POOR';
+    return 'AVG';
   }
-  // 외국인 선수: AA -> AAA -> MLB / NPB 등 다양한 리그 이동 경력!
-  const prog = totalYears > 1 ? yearIdx / (totalYears - 1) : 1;
-  const r = rng.next();
-  if (prog < 0.35) return r < 0.48 ? 'AA' : r < 0.90 ? 'AAA' : 'NPB';
-  if (prog < 0.75) return r < 0.18 ? 'AA' : r < 0.70 ? 'AAA' : r < 0.88 ? 'MLB' : 'NPB';
-  return r < 0.32 ? 'MLB' : r < 0.76 ? 'AAA' : r < 0.92 ? 'NPB' : 'AA';
+  const ops = Number(prevStats.ops ?? 0.740);
+  if (ops >= 0.960) return 'MONSTER';
+  if (ops >= 0.895) return 'ELITE';
+  if (ops >= 0.820) return 'GOOD';
+  if (ops <= 0.605) return 'COLLAPSE';
+  if (ops <= 0.655) return 'POOR';
+  return 'AVG';
 }
 
-export function appendOverseasSeasonHistory(player, seasonYear, rng, yearIdx = 2, totalYears = 3) {
+function getInitialOverseasLeague(player, ovr, age, rng) {
+  const c = player.originCountry || player.country || '';
+  if (player.isAsiaQuarter) {
+    if (c === '일본') return (age <= 21 && ovr < 62) ? 'NPB2군' : 'NPB';
+    if (c === '대만') return 'CPBL';
+    if (c === '호주') return 'ABL';
+    return 'AAA';
+  }
+  if (player.isOverseasKorean) {
+    if (player.isAmateurDefector) {
+      return player.originLeague === 'NPB' ? 'NPB2군' : 'A';
+    }
+    if (player.postedFromKboYear || player.leftVia) {
+      return player.originLeague || 'MLB';
+    }
+    if (player.originLeague === 'NPB') {
+      return (age <= 20 && ovr < 64) ? 'NPB2군' : 'NPB';
+    }
+    if (age <= 20) return 'A';
+    if (age <= 22 || ovr < 66) return 'AA';
+    if (ovr < 75) return 'AAA';
+    return 'MLB';
+  }
+  // 일반 외국인 용병: 각자 주 무대(마이너/MLB/NPB)에서 안정적으로 출발
+  if (c === '일본') return (age <= 21 && ovr < 63) ? 'NPB2군' : 'NPB';
+  if (c === '대만') return 'CPBL';
+  if (c === '호주') return 'ABL';
+  if (age <= 20) return 'A';
+  if (age <= 22 || ovr < 65) return 'AA';
+  if (ovr >= 76 && age >= 24 && rng.chance(0.30)) return 'MLB';
+  if (age >= 26 && ovr >= 68 && rng.chance(0.10)) return 'NPB';
+  return 'AAA';
+}
+
+export function stepRealisticOverseasLeague({
+  player,
+  prevLeague = null,
+  prevStats = null,
+  prevPrevLeague = null,
+  ovr = 68,
+  age = 26,
+  seasonYear = 2026,
+  rng,
+  startYear = 2026
+}) {
+  const forbidKbo = Number(seasonYear) < Number(startYear || 2026);
+  const sanitize = (lg) => {
+    if (!lg) return 'AAA';
+    if (forbidKbo && lg === 'KBO') {
+      const c = player.originCountry || player.country || '';
+      return c === '호주' ? 'ABL' : c === '일본' ? 'NPB' : c === '대만' ? 'CPBL' : 'AAA';
+    }
+    return lg;
+  };
+
+  if (!prevLeague || (forbidKbo && prevLeague === 'KBO')) {
+    return sanitize(getInitialOverseasLeague(player, ovr, age, rng));
+  }
+
+  const cur = sanitize(prevLeague);
+  const ovHist = (player.history || []).filter((h) => h && h.isOverseas);
+  const prevLeagues = new Set(ovHist.map((h) => h.teamShort));
+  // 최근 2시즌 이내에 리그를 옮겼으면(A/AA 유망주 승격 제외) 정착 유지!
+  const recentMoved = Boolean(
+    (prevPrevLeague && prevPrevLeague !== cur) ||
+    (ovHist.length >= 3 && ovHist[ovHist.length - 3]?.teamShort !== cur)
+  );
+  // 국가/리그권 왕복 절대 금지 (이미 떠났던 다른 권역 리그로 다시 돌아가지 않음!)
+  const canMoveTo = (target) => {
+    if (!target || target === cur) return false;
+    const isUs = (lg) => ['A', 'AA', 'AAA', 'MLB'].includes(lg);
+    const isJp = (lg) => ['NPB', 'NPB2군'].includes(lg);
+    // 미국<->일본/아시아 간 이미 왔다 간 경우 재왕복 금지
+    if (isUs(cur) && isJp(target) && (prevLeagues.has('NPB') || prevLeagues.has('NPB2군'))) return false;
+    if (isJp(cur) && isUs(target) && (prevLeagues.has('MLB') || prevLeagues.has('AAA'))) return false;
+    return true;
+  };
+
+  const perf = evalOverseasPrevPerf(prevStats, isPitcher(player.pos));
+  const c = player.originCountry || player.country || '';
+  const isJapanTrack = c === '일본' || (player.isOverseasKorean && player.originLeague === 'NPB');
+
+  // 1) A -> AA (마이너 육성 승격)
+  if (cur === 'A') {
+    if (perf === 'MONSTER' || perf === 'ELITE' || (perf === 'GOOD' && ovr >= 60) || ovr >= 65) return 'AA';
+    return 'A';
+  }
+
+  // 2) AA -> AAA (뛰어난 성적 시 승격, 그 외 잔류)
+  if (cur === 'AA') {
+    if ((perf === 'MONSTER' && ovr >= 64) || (perf === 'ELITE' && ovr >= 66 && rng.chance(0.75)) || (perf === 'GOOD' && ovr >= 70 && rng.chance(0.45))) {
+      return 'AAA';
+    }
+    if (!recentMoved && perf === 'COLLAPSE' && ovr < 55 && rng.chance(0.28)) return 'A';
+    return 'AA';
+  }
+
+  // 3) AAA -> MLB (특출난 성적 시 콜업, 그 외 AAA 잔류!)
+  if (cur === 'AAA') {
+    if ((perf === 'MONSTER' && ovr >= 73 && rng.chance(0.70)) || (perf === 'ELITE' && ovr >= 76 && rng.chance(0.45))) {
+      return 'MLB';
+    }
+    // 극히 드문 베테랑 NPB 진출 (1회 한정, 미국<->일본 왕복 금지)
+    if (!recentMoved && !player.isAsiaQuarter && !player.isOverseasKorean && canMoveTo('NPB') && age >= 27 && age <= 31 && perf === 'ELITE' && ovr >= 70 && ovr < 75 && rng.chance(0.05)) {
+      return 'NPB';
+    }
+    if (!recentMoved && perf === 'COLLAPSE' && ovr < 60 && rng.chance(0.30)) return 'AA';
+    return 'AAA';
+  }
+
+  // 4) MLB -> 웬만하면 MLB에 쭉 잔류! 심각한 부진+기량 하락 시에만 AAA 강등
+  if (cur === 'MLB') {
+    if (!recentMoved && perf === 'COLLAPSE' && ovr < 70 && rng.chance(0.38)) {
+      return 'AAA';
+    }
+    if (!recentMoved && perf === 'POOR' && ovr < 66 && rng.chance(0.25)) {
+      return 'AAA';
+    }
+    return 'MLB';
+  }
+
+  // 5) NPB2군 -> NPB 1군 승격
+  if (cur === 'NPB2군') {
+    if (perf === 'MONSTER' || perf === 'ELITE' || (perf === 'GOOD' && ovr >= 64 && rng.chance(0.60)) || ovr >= 69) return 'NPB';
+    return 'NPB2군';
+  }
+
+  // 6) NPB -> 웬만하면 NPB에 쭉 잔류! 정말 특출난 슈퍼스타 성적(MONSTER)일 때만 MLB 진출
+  if (cur === 'NPB') {
+    if (!recentMoved && canMoveTo('MLB') && perf === 'MONSTER' && ovr >= 79 && age <= 29 && rng.chance(0.30)) {
+      return 'MLB';
+    }
+    if (!recentMoved && perf === 'COLLAPSE' && ovr < 61 && rng.chance(0.28)) {
+      return isJapanTrack ? 'NPB2군' : 'CPBL';
+    }
+    return 'NPB';
+  }
+
+  // 7) CPBL -> 웬만하면 잔류, 특출난 성적(MONSTER) 시에만 상위 리그 진출
+  if (cur === 'CPBL') {
+    if (!recentMoved && perf === 'MONSTER' && ovr >= 70 && age <= 29 && rng.chance(0.25)) {
+      const dest = c === '대만' ? 'NPB' : 'AAA';
+      if (canMoveTo(dest)) return dest;
+    }
+    return 'CPBL';
+  }
+
+  // 8) ABL -> 웬만하면 잔류, 특출난 성적 시에만 AA/AAA 진출
+  if (cur === 'ABL') {
+    if (!recentMoved && perf === 'MONSTER' && ovr >= 68 && age <= 28 && rng.chance(0.25)) {
+      return ovr >= 72 ? 'AAA' : 'AA';
+    }
+    return 'ABL';
+  }
+
+  return cur;
+}
+
+function buildOverseasSeasonRow(player, seasonYear, lgName, ovr, rng) {
+  const pitcher = isPitcher(player.pos);
+  const isTopTier = lgName === 'MLB';
+  const isHighTier = lgName === 'NPB';
+
+  if (pitcher) {
+    const isSP = player.pos === 'SP';
+    const pg = isTopTier
+      ? (isSP ? rng.int(8, 28) : rng.int(18, 54))
+      : isHighTier
+        ? (isSP ? rng.int(14, 26) : rng.int(26, 52))
+        : (isSP ? rng.int(19, 28) : rng.int(34, 56));
+    const gs = isSP ? Math.max(1, Math.round(pg * (isTopTier ? 0.85 : 0.94))) : 0;
+    const outs = isSP
+      ? Math.round(pg * rng.float(isTopTier ? 14.0 : 15.2, isTopTier ? 17.5 : 18.2))
+      : Math.round(pg * rng.float(2.6, 3.6));
+    const diffPen = isTopTier ? 0.85 : isHighTier ? 0.40 : lgName === 'AAA' ? 0.12 : -0.25;
+    const era = Number(clamp(4.90 - (ovr - 66) * 0.082 + diffPen + rng.gaussian(0, 0.48), 1.95, 6.45).toFixed(2));
+    const w = isSP ? clamp(Math.round(pg * clamp(0.42 - (era - 3.8) * 0.085, 0.12, 0.68)), 1, 18) : rng.int(0, 6);
+    const l = isSP ? clamp(Math.round(pg * clamp(0.35 + (era - 3.8) * 0.075, 0.12, 0.62)), 1, 15) : rng.int(0, 5);
+    const sv = isSP ? 0 : (rng.chance(0.28) ? rng.int(4, Math.min(28, Math.round(pg * 0.48))) : rng.int(0, 2));
+    const hld = isSP ? 0 : (sv > 4 ? rng.int(0, 3) : rng.int(3, Math.min(20, Math.round(pg * 0.36))));
+    const pso = Math.round((outs / 3) * clamp(0.76 + (player.ratings.stuff - 64) * 0.014 + rng.gaussian(0, 0.11), 0.52, 1.32));
+    const er = Math.round((era * (outs / 3)) / 9);
+    const ph = Math.round((outs / 3) * rng.float(0.82, 1.10));
+    const phr = Math.max(1, Math.round((outs / 3) * rng.float(0.08, 0.16)));
+    const pbb = Math.max(3, Math.round((outs / 3) * rng.float(0.26, 0.45)));
+    const qs = isSP ? Math.round(gs * clamp(0.55 - (era - 3.5) * 0.1, 0.15, 0.80)) : 0;
+    const v = getPitcherVeloRpm(player) || { avgVelo: 145, maxVelo: 150, avgRpm: 2340, maxRpm: 2480 };
+    const war = Number(clamp((4.5 - era) * (outs / 3) / 100, -0.8, 5.8).toFixed(2));
+    return {
+      row: {
+        year: seasonYear, teamId: null, teamShort: lgName, isOverseas: true, ovr, salary: player.salary || 75000,
+        pg, gs, outs, w, l, hld, sv, pso, qs, qsp: Math.round(qs * 0.30), cg: isSP && !isTopTier && rng.chance(0.15) ? 1 : 0, sho: 0,
+        phbp: rng.int(1, 6), ph, phr, pbb, er, wp: rng.int(1, 5), irsPct: rng.int(20, 42),
+        avgVelo: v.avgVelo, maxVelo: v.maxVelo, avgRpm: v.avgRpm, maxRpm: v.maxRpm,
+        era, war, bWar: war, dWar: 0
+      },
+      summary: `${lgName} ${pg}G · ${w}승 ${l}패 · ${Math.floor(outs / 3)}이닝 · ERA ${era.toFixed(2)} · ${pso}K`
+    };
+  }
+
+  const g = isTopTier ? rng.int(45, 138) : isHighTier ? rng.int(65, 128) : rng.int(84, 132);
+  const pa = Math.round(g * rng.float(isTopTier ? 3.5 : 3.7, isTopTier ? 4.2 : 4.3));
+  const bb = Math.round(pa * clamp(0.075 + (player.ratings.eye - 65) * 0.0022, 0.04, 0.15));
+  const ab = Math.max(45, pa - bb - rng.int(1, 6));
+  const diffPen = isTopTier ? -0.032 : isHighTier ? -0.015 : lgName === 'AAA' ? -0.004 : 0.012;
+  const avg = Number(clamp(0.258 + (ovr - 68) * 0.0036 + diffPen + rng.gaussian(0, 0.02), 0.185, 0.340).toFixed(3));
+  const h = Math.round(ab * avg);
+  const hrRate = clamp(0.028 + (player.ratings.power - 64) * 0.0014 + (isTopTier ? -0.006 : 0), 0.008, 0.072);
+  const hr = clamp(Math.round(ab * hrRate + rng.gaussian(0, 2.2)), 1, Math.min(42, Math.max(4, Math.round(g * 0.32))));
+  const d2 = clamp(Math.round(h * rng.float(0.16, 0.24)), 2, 42);
+  const d3 = rng.int(0, 5);
+  const rbi = clamp(Math.round(hr * 2.0 + h * 0.26 + rng.int(-5, 8)), Math.max(4, Math.round(g * 0.22)), 118);
+  const r = clamp(Math.round(h * 0.44 + bb * 0.34 + hr * 0.45), Math.max(4, Math.round(g * 0.25)), 110);
+  const sb = clamp(Math.round((g / 120) * Math.max(0, player.ratings.speed - 54) * 0.42 + rng.int(0, 3)), 0, 32);
+  const so = Math.round(pa * clamp(0.22 - (player.ratings.contact - 65) * 0.0024 + (isTopTier ? 0.025 : 0), 0.11, 0.35));
+  const obp = Number(clamp((h + bb + 3) / Math.max(1, pa), 0.24, 0.44).toFixed(3));
+  const slg = Number(clamp((h + d2 + d3 * 2 + hr * 3) / Math.max(1, ab), 0.29, 0.64).toFixed(3));
+  const ops = Number((obp + slg).toFixed(3));
+  const wrcPlus = Math.round(clamp(100 + (ops - 0.745) * 240, 45, 175));
+  const war = Number(clamp((ops - 0.70) * (g / 130) * 12 + rng.gaussian(0, 0.4), -0.6, 6.2).toFixed(2));
+  return {
+    row: {
+      year: seasonYear, teamId: null, teamShort: lgName, isOverseas: true, ovr, salary: player.salary || 75000,
+      g, pa, ab, h, d2, d3, hr, rbi, r, sb, bb, so,
+      avg, obp, slg, ops, wrcPlus, fpct: Number(rng.float(0.970, 0.995).toFixed(3)),
+      ast: rng.int(4, 140), war, bWar: war, dWar: 0
+    },
+    summary: `${lgName} ${g}G · 타율 ${avg.toFixed(3)} · ${hr}홈런 · OPS ${ops.toFixed(3)}`
+  };
+}
+
+export function appendOverseasSeasonHistory(player, seasonYear, rng, yearIdx = 2, totalYears = 3, startYear = 2026) {
   const curOvr = calcOVR(player);
   const yearsAgo = Math.max(0, (totalYears - 1) - yearIdx);
-  // #8 외국인 해외 리그 연도별 성적에 현실적인 연차별 OVR 성장·하락 변화 반영!
+  // #8 외국인·해외파 연도별 성적에 현실적인 연차별 OVR 성장·하락 변화 반영!
   let histOvr = curOvr;
   if (yearsAgo > 0) {
     const ageNow = player.age || 28;
@@ -772,78 +1005,74 @@ export function appendOverseasSeasonHistory(player, seasonYear, rng, yearIdx = 2
     histOvr = clamp(curOvr + delta, 50, 92);
   }
   const ovr = histOvr;
-  let lgName = pickOverseasLeagueForYear(player, yearIdx, totalYears, rng);
-  if (seasonYear < 2026 && lgName === 'KBO') lgName = player.originCountry === '호주' ? 'ABL' : 'AAA';
-  player.originLeague = lgName;
-  const pitcher = isPitcher(player.pos);
   player.history = player.history || [];
+  const prevOverseas = player.history
+    .filter((h) => h && h.isOverseas && Number(h.year) < Number(seasonYear))
+    .sort((a, b) => Number(a.year) - Number(b.year));
+  const lastOv = prevOverseas[prevOverseas.length - 1] || null;
+  const prevPrevOv = prevOverseas[prevOverseas.length - 2] || null;
+  const ageAtYear = Math.max(18, (player.age || 26) - yearsAgo);
+  const lgName = stepRealisticOverseasLeague({
+    player,
+    prevLeague: lastOv?.teamShort || null,
+    prevStats: lastOv,
+    prevPrevLeague: prevPrevOv?.teamShort || null,
+    ovr,
+    age: ageAtYear,
+    seasonYear,
+    rng,
+    startYear
+  });
+  player.originLeague = lgName;
+  const { row, summary } = buildOverseasSeasonRow(player, seasonYear, lgName, ovr, rng);
+  player.history.push(row);
+  player.prevLeagueStats = summary;
+}
 
-  // 상위 리그일수록 출장 경기수·이닝이 적고 성적 난이도가 높음!
-  const isTopTier = lgName === 'MLB';
-  const isHighTier = lgName === 'NPB';
+export function rebuildOverseasHistoryRealistically(player, rng, startYear = 2026) {
+  if (!player || !Array.isArray(player.history)) return;
+  const overseasRows = player.history
+    .filter((h) => h && h.isOverseas)
+    .sort((a, b) => Number(a.year || 0) - Number(b.year || 0));
+  if (overseasRows.length === 0) return;
+  const kboRows = player.history.filter((h) => h && !h.isOverseas);
 
-  if (pitcher) {
-    const isSP = player.pos === 'SP';
-    const pg = isTopTier
-      ? (isSP ? rng.int(5, 16) : rng.int(12, 34))
-      : isHighTier
-        ? (isSP ? rng.int(11, 23) : rng.int(22, 46))
-        : (isSP ? rng.int(19, 28) : rng.int(34, 56));
-    const gs = isSP ? Math.max(1, Math.round(pg * (isTopTier ? 0.75 : 0.92))) : 0;
-    const outs = isSP
-      ? Math.round(pg * rng.float(isTopTier ? 12.5 : 15.2, isTopTier ? 16.5 : 18.2))
-      : Math.round(pg * rng.float(2.6, 3.6));
-    const diffPen = isTopTier ? 0.95 : isHighTier ? 0.45 : lgName === 'AAA' ? 0.15 : -0.25;
-    const era = Number(clamp(4.95 - (ovr - 66) * 0.075 + diffPen + rng.gaussian(0, 0.48), 2.15, 6.45).toFixed(2));
-    const w = isSP ? clamp(Math.round(pg * clamp(0.40 - (era - 3.8) * 0.08, 0.12, 0.62)), 1, 14) : rng.int(0, 5);
-    const l = isSP ? clamp(Math.round(pg * clamp(0.36 + (era - 3.8) * 0.07, 0.14, 0.62)), 1, 14) : rng.int(0, 5);
-    const sv = isSP ? 0 : (rng.chance(0.28) ? rng.int(4, Math.min(24, Math.round(pg * 0.45))) : rng.int(0, 2));
-    const hld = isSP ? 0 : (sv > 4 ? rng.int(0, 3) : rng.int(3, Math.min(18, Math.round(pg * 0.35))));
-    const pso = Math.round((outs / 3) * clamp(0.76 + (player.ratings.stuff - 64) * 0.014 + rng.gaussian(0, 0.11), 0.52, 1.25));
-    const er = Math.round((era * (outs / 3)) / 9);
-    const ph = Math.round((outs / 3) * rng.float(0.84, 1.12));
-    const phr = Math.max(1, Math.round((outs / 3) * rng.float(0.08, 0.16)));
-    const pbb = Math.max(3, Math.round((outs / 3) * rng.float(0.28, 0.46)));
-    const qs = isSP ? Math.round(gs * clamp(0.55 - (era - 3.5) * 0.1, 0.15, 0.78)) : 0;
-    const v = getPitcherVeloRpm(player) || { avgVelo: 145, maxVelo: 150, avgRpm: 2340, maxRpm: 2480 };
-    const war = Number(clamp((4.5 - era) * (outs / 3) / 100, -0.8, 5.2).toFixed(2));
-    player.history.push({
-      year: seasonYear, teamId: null, teamShort: lgName, isOverseas: true, ovr, salary: player.salary || 75000,
-      pg, gs, outs, w, l, hld, sv, pso, qs, qsp: Math.round(qs * 0.30), cg: isSP && !isTopTier && rng.chance(0.15) ? 1 : 0, sho: 0,
-      phbp: rng.int(1, 6), ph, phr, pbb, er, wp: rng.int(1, 5), irsPct: rng.int(20, 42),
-      avgVelo: v.avgVelo, maxVelo: v.maxVelo, avgRpm: v.avgRpm, maxRpm: v.maxRpm,
-      era, war, bWar: war, dWar: 0
+  const rebuilt = [];
+  let prevLg = null;
+  let prevPrevLg = null;
+  let prevRow = null;
+  const latestYr = Number(overseasRows[overseasRows.length - 1].year || startYear);
+
+  // 임시 빈 history로 중복 방문 판단 간섭 방지
+  const savedHist = player.history;
+  player.history = [];
+  for (const oldRow of overseasRows) {
+    const yr = Number(oldRow.year || startYear);
+    const ovr = clamp(Number(oldRow.ovr || calcOVR(player)), 48, 95);
+    const ageAtYr = Math.max(18, (player.age || 26) - Math.max(0, latestYr - yr));
+    const lgName = stepRealisticOverseasLeague({
+      player,
+      prevLeague: prevLg,
+      prevStats: prevRow,
+      prevPrevLeague: prevPrevLg,
+      ovr,
+      age: ageAtYr,
+      seasonYear: yr,
+      rng,
+      startYear
     });
-    player.prevLeagueStats = `${lgName} ${pg}G · ${w}승 ${l}패 · ${Math.floor(outs / 3)}이닝 · ERA ${era.toFixed(2)} · ${pso}K`;
-  } else {
-    const g = isTopTier ? rng.int(18, 72) : isHighTier ? rng.int(42, 102) : rng.int(84, 128);
-    const pa = Math.round(g * rng.float(isTopTier ? 3.1 : 3.7, isTopTier ? 3.9 : 4.3));
-    const bb = Math.round(pa * clamp(0.075 + (player.ratings.eye - 65) * 0.0022, 0.04, 0.14));
-    const ab = Math.max(45, pa - bb - rng.int(1, 6));
-    const diffPen = isTopTier ? -0.036 : isHighTier ? -0.018 : lgName === 'AAA' ? -0.005 : 0.012;
-    const avg = Number(clamp(0.256 + (ovr - 68) * 0.0034 + diffPen + rng.gaussian(0, 0.02), 0.185, 0.335).toFixed(3));
-    const h = Math.round(ab * avg);
-    const hrRate = clamp(0.028 + (player.ratings.power - 64) * 0.0014 + (isTopTier ? -0.007 : 0), 0.008, 0.068);
-    const hr = clamp(Math.round(ab * hrRate + rng.gaussian(0, 2.2)), 1, Math.min(34, Math.max(4, Math.round(g * 0.30))));
-    const d2 = clamp(Math.round(h * rng.float(0.16, 0.24)), 2, 38);
-    const d3 = rng.int(0, 4);
-    const rbi = clamp(Math.round(hr * 2.0 + h * 0.26 + rng.int(-5, 8)), Math.max(4, Math.round(g * 0.22)), 108);
-    const r = clamp(Math.round(h * 0.44 + bb * 0.34 + hr * 0.45), Math.max(4, Math.round(g * 0.25)), 98);
-    const sb = clamp(Math.round((g / 120) * Math.max(0, player.ratings.speed - 54) * 0.42 + rng.int(0, 3)), 0, 28);
-    const so = Math.round(pa * clamp(0.22 - (player.ratings.contact - 65) * 0.0024 + (isTopTier ? 0.03 : 0), 0.11, 0.35));
-    const obp = Number(clamp((h + bb + 3) / Math.max(1, pa), 0.24, 0.43).toFixed(3));
-    const slg = Number(clamp((h + d2 + d3 * 2 + hr * 3) / Math.max(1, ab), 0.29, 0.62).toFixed(3));
-    const ops = Number((obp + slg).toFixed(3));
-    const wrcPlus = Math.round(clamp(100 + (ops - 0.745) * 240, 45, 168));
-    const war = Number(clamp((ops - 0.70) * (g / 130) * 12 + rng.gaussian(0, 0.4), -0.6, 5.4).toFixed(2));
-    player.history.push({
-      year: seasonYear, teamId: null, teamShort: lgName, isOverseas: true, ovr, salary: player.salary || 75000,
-      g, pa, ab, h, d2, d3, hr, rbi, r, sb, bb, so,
-      avg, obp, slg, ops, wrcPlus, fpct: Number(rng.float(0.970, 0.995).toFixed(3)),
-      ast: rng.int(4, 140), war, bWar: war, dWar: 0
-    });
-    player.prevLeagueStats = `${lgName} ${g}G · 타율 ${avg.toFixed(3)} · ${hr}홈런 · OPS ${ops.toFixed(3)}`;
+    const { row, summary } = buildOverseasSeasonRow(player, yr, lgName, ovr, rng);
+    rebuilt.push(row);
+    player.history.push(row);
+    prevPrevLg = prevLg;
+    prevLg = lgName;
+    prevRow = row;
+    player.originLeague = lgName;
+    player.prevLeagueStats = summary;
   }
+
+  player.history = [...kboRows, ...rebuilt].sort((a, b) => Number(a.year || 0) - Number(b.year || 0));
+  if (!player.history.length) player.history = savedHist;
 }
 
 export function createPlayer({

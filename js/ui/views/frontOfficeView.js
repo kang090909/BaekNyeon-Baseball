@@ -1713,8 +1713,8 @@ function renderManagerOffice(league, inOffseason = false, uiState = {}) {
         ${cur ? `<span class="tag gold">${esc(cur.styleName)}</span>` : '<span class="tag red">공석 (선임 가능)</span>'}
       </div>
       ${cur ? `
-        <div class="row-between mb-6">
-          <div>
+        <div class="row-between mb-6" style="gap:8px;align-items:flex-start">
+          <div style="min-width:0;flex:1">
             <div class="row" style="gap:5px;flex-wrap:wrap">
               <strong class="link-name clickable" style="font-size:16px" data-action="open-manager" data-id="${cur.id}">${esc(cur.name)} 감독</strong>
               <span class="fs-11 text-sub">${cur.age}세</span>
@@ -1724,7 +1724,7 @@ function renderManagerOffice(league, inOffseason = false, uiState = {}) {
             ${cur.playerCareerSummary ? `<div class="fs-11 text-gold mt-6">${esc(cur.playerCareerSummary)}</div>` : ''}
             <div class="fs-11 text-sub">${esc(cur.styleDesc)}</div>
           </div>
-          <div class="text-sub fs-11" style="text-align:right">연봉 ${fmtMoney(cur.salary)}<br>${(cur.contractYears || 0) <= 0 ? '<span class="text-red fw-700">계약 만료 (0년 남음)</span>' : `계약 ${cur.contractYears}년 남음`}</div>
+          <div class="text-sub fs-11" style="text-align:right;flex-shrink:0;white-space:nowrap">연봉 ${fmtMoney(cur.salary)}<br>${(cur.contractYears || 0) <= 0 ? '<span class="text-red fw-700">계약 만료 (0년)</span>' : `계약 ${cur.contractYears}년 남음`}</div>
         </div>
         <div class="attr-grid">
           ${renderAttrBar('경기 작전', cur.tactics)}

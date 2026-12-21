@@ -11,7 +11,7 @@ import { renderLeagueView } from './views/leagueView.js';
 import { renderHistoryView, renderBingoSearchResultsHtml } from './views/historyView.js';
 import { renderPlayerModal } from './views/playerModal.js';
 
-const CACHE_VERSION = 'baeknyeon-baseball-v68';
+const CACHE_VERSION = 'baeknyeon-baseball-v70';
 
 const uiState = {
   tab: 'match',
@@ -144,7 +144,7 @@ if ('serviceWorker' in navigator) {
     window.location.reload();
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js?v=68').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=70').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   });
@@ -1109,7 +1109,7 @@ function renderClubHistoryModal(league, teamId) {
                 <thead>
                   <tr>
                     <th class="left">시즌</th><th class="left">감독</th><th>승-패</th><th>승률</th>
-                    <th>결과</th>
+                    <th class="text-gold">결과</th>
                     <th>득점</th><th class="text-gold">홈런</th><th>도루</th><th class="text-gold">타율</th><th>OPS</th>
                     <th>실책</th><th class="text-gold">ERA</th><th>탈삼진</th><th>세이브</th><th>팀연봉</th>
                   </tr>
@@ -1122,7 +1122,7 @@ function renderClubHistoryModal(league, teamId) {
                       <td class="left">${r.managerName ? `<span class="link-name clickable" data-action="open-manager" data-id="${esc(r.managerId || '')}" data-name="${esc(r.managerName)}">${esc(r.managerName)}</span>` : '-'}</td>
                       <td>${r.w}-${r.l}${r.d ? `-${r.d}` : ''}</td>
                       <td class="fw-700">${Number(r.pct || 0).toFixed(3)}</td>
-                      <td>${r.ksChamp ? '<b class="text-gold">우승</b>' : r.regChamp ? '<b class="text-blue">정규1위</b>' : `${r.rank || '-'}위`}</td>
+                      <td class="text-gold ${r.ksChamp || r.regChamp ? 'fw-700' : ''}">${r.ksChamp ? '우승' : r.regChamp ? '정규1위' : `${r.rank || '-'}위`}</td>
                       <td>${r.teamR || 0}</td>
                       <td class="fw-700 text-gold">${r.teamHr || 0}</td>
                       <td>${r.teamSb || 0}</td>
