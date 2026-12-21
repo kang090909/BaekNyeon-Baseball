@@ -907,9 +907,13 @@ export function renderOffseasonHub(league, uiState, simRuntime) {
       ` : ''}
     `;
   } else if (phaseInfo.id === 'MANAGER_MARKET') {
-    if (!league.getTeamManager(league.userTeamId)) {
+    const curMgr = league.getTeamManager(league.userTeamId);
+    if (!curMgr) {
       disableNext = true;
       nextBlockReason = '현재 감독이 공석입니다. 새 감독을 선임해야 다음 단계로 넘어갈 수 있습니다.';
+    } else if ((curMgr.contractYears || 0) <= 0) {
+      disableNext = true;
+      nextBlockReason = `${curMgr.name} 감독의 계약이 만료되었습니다. 재계약 또는 계약 포기를 선택해야 다음 단계로 넘어갈 수 있습니다.`;
     }
     body = renderManagerOffice(league, true, uiState);
   } else if (phaseInfo.id === 'FOREIGN_SCOUT') {
@@ -1131,7 +1135,7 @@ export function renderOffseasonHub(league, uiState, simRuntime) {
       disableNext = true;
       nextBlockReason = '신인 드래프트를 모두 완료(또는 남은 라운드 자동 지명)해야 다음 단계로 넘어갈 수 있습니다.';
     }
-    const activeOrder = d ? (d.currentRound === 1 ? d.round1Order : d.normalOrder) : [];
+    const activeOrder = d ? (d.roundOrders?.[d.currentRound - 1] || (d.currentRound === 1 ? d.round1Order : d.normalOrder)) : [];
     const curTurnTeamId = d && !d.completed ? activeOrder[d.currentPickIndex] : null;
     const isStarted = !!d?.started;
     const isMyTurn = isStarted && simRuntime.mode !== 'LIVE_DRAFT' && !simRuntime.draftPickCooling && curTurnTeamId === league.userTeamId;
@@ -1140,7 +1144,7 @@ export function renderOffseasonHub(league, uiState, simRuntime) {
     const myDraftSchedule = [];
     if (d) {
       for (let r = 1; r <= totalRounds; r++) {
-        const ord = r === 1 ? d.round1Order : d.normalOrder;
+        const ord = d.roundOrders?.[r - 1] || (r === 1 ? d.round1Order : d.normalOrder);
         (ord || []).forEach((tid, idx) => {
           if (tid !== league.userTeamId) return;
           const ov = (r - 1) * 10 + idx + 1;
@@ -1720,7 +1724,7 @@ function renderManagerOffice(league, inOffseason = false, uiState = {}) {
             ${cur.playerCareerSummary ? `<div class="fs-11 text-gold mt-6">${esc(cur.playerCareerSummary)}</div>` : ''}
             <div class="fs-11 text-sub">${esc(cur.styleDesc)}</div>
           </div>
-          <div class="text-sub fs-11" style="text-align:right">연봉 ${fmtMoney(cur.salary)}<br>계약 ${cur.contractYears}년 남음</div>
+          <div class="text-sub fs-11" style="text-align:right">연봉 ${fmtMoney(cur.salary)}<br>${(cur.contractYears || 0) <= 0 ? '<span class="text-red fw-700">계약 만료 (0년 남음)</span>' : `계약 ${cur.contractYears}년 남음`}</div>
         </div>
         <div class="attr-grid">
           ${renderAttrBar('경기 작전', cur.tactics)}
@@ -1730,11 +1734,14 @@ function renderManagerOffice(league, inOffseason = false, uiState = {}) {
           ${renderAttrBar('투수 조련', cur.pitchingFocus)}
           ${renderAttrBar('유망주 기용성향', cur.youthBias)}
         </div>
-        <div class="row-between fs-11 text-sub mt-10">
+        <div class="row-between fs-11 text-sub mt-10" style="gap:6px;flex-wrap:wrap">
           <span>통산: ${cur.careerW}승 ${cur.careerL}패 · 우승 ${cur.championships}회</span>
-          <button class="btn btn-danger btn-xs" data-action="fire-manager">
-            ${severance > 0 ? '계약 파기' : '계약 만료 해지'}
-          </button>
+          <div class="row" style="gap:6px">
+            ${(cur.contractYears || 0) <= 0 ? '<button class="btn btn-primary btn-xs" data-action="renew-manager">재계약 (3년)</button>' : ''}
+            <button class="btn btn-danger btn-xs" data-action="fire-manager">
+              ${severance > 0 ? '계약 파기' : '계약 포기'}
+            </button>
+          </div>
         </div>
       ` : '<div class="fs-12 text-green">현재 감독이 공석입니다. 아래 후보 중 1명을 선임할 수 있습니다.</div>'}
     </div>
@@ -1792,12 +1799,15 @@ function renderTradeCenter(league, uiState) {
   const userSel = new Set(uiState.tradeUserIds);
   const partnerSel = new Set(uiState.tradePartnerIds);
   const thirdSel = new Set(uiState.tradeThirdIds);
-  const userPicks = new Set(uiState.tradeUserPicks || []);
-  const partnerPicks = new Set(uiState.tradePartnerPicks || []);
+  uiState.tradeUserPicks = (uiState.tradeUserPicks || []).filter((pk) => !league.hasOwnDraftPick || league.hasOwnDraftPick(league.userTeamId, pk));
+  uiState.tradePartnerPicks = (uiState.tradePartnerPicks || []).filter((pk) => !league.hasOwnDraftPick || league.hasOwnDraftPick(partnerId, pk));
+  const userPicks = new Set(uiState.tradeUserPicks);
+  const partnerPicks = new Set(uiState.tradePartnerPicks);
   const cashVal = Number(uiState.tradeCash || 0);
   const isDeadlineDay = league.phase === 'REGULAR' && league.currentDay >= (league.getTradeDeadlineDay ? league.getTradeDeadlineDay() : 100);
 
   const activeNegs = (league.pendingTrades || []).filter((n) => n.status !== 'COMPLETED').slice(0, 6);
+  const hasActiveTradeReq = !uiState.counteringNegId && (league.pendingTrades || []).some((n) => ['PENDING', 'ACCEPTED', 'COUNTER'].includes(n.status));
   const incomingOffers = (league.incomingTradeOffers || []).filter((o) => o.status === 'OPEN');
   const userPlayers = league.getTeamPlayers(league.userTeamId).sort((a, b) => calcOVR(b) - calcOVR(a));
   const partnerPlayers = league.getTeamPlayers(partnerId).sort((a, b) => calcOVR(b) - calcOVR(a));
@@ -1997,13 +2007,23 @@ function renderTradeCenter(league, uiState) {
       <div class="row-between fs-11 mb-6">
         <span>우리 지명권 추가:</span>
         <div class="row" style="gap:4px">
-          ${['1R', '2R', '3R'].map((pk) => `<button class="chip ${userPicks.has(pk) ? 'active' : ''}" data-action="toggle-trade-upick" data-val="${pk}">${pk}</button>`).join('')}
+          ${['1R', '2R', '3R'].map((pk) => {
+            const owned = !league.hasOwnDraftPick || league.hasOwnDraftPick(league.userTeamId, pk);
+            return owned
+              ? `<button class="chip ${userPicks.has(pk) ? 'active' : ''}" data-action="toggle-trade-upick" data-val="${pk}">${pk}</button>`
+              : `<button class="chip" disabled style="opacity:0.35;text-decoration:line-through;cursor:not-allowed">${pk}</button>`;
+          }).join('')}
         </div>
       </div>
       <div class="row-between fs-11 mb-6">
         <span>상대 지명권 요청:</span>
         <div class="row" style="gap:4px">
-          ${['1R', '2R', '3R'].map((pk) => `<button class="chip ${partnerPicks.has(pk) ? 'active' : ''}" data-action="toggle-trade-ppick" data-val="${pk}">${pk}</button>`).join('')}
+          ${['1R', '2R', '3R'].map((pk) => {
+            const owned = !league.hasOwnDraftPick || league.hasOwnDraftPick(partnerId, pk);
+            return owned
+              ? `<button class="chip ${partnerPicks.has(pk) ? 'active' : ''}" data-action="toggle-trade-ppick" data-val="${pk}">${pk}</button>`
+              : `<button class="chip" disabled style="opacity:0.35;text-decoration:line-through;cursor:not-allowed">${pk}</button>`;
+          }).join('')}
         </div>
       </div>
       <div class="row-between fs-11 mb-6" style="flex-wrap:wrap;gap:6px">
@@ -2032,7 +2052,9 @@ function renderTradeCenter(league, uiState) {
           <div class="fs-11 text-dim">선수 ${pPlayerVal} + 픽 ${pPickVal} + 현금 ${pCashVal}</div>
         </div>
       </div>
-      <button class="btn btn-primary w-full mt-10" data-action="submit-trade">협상 제안</button>
+      <button class="btn btn-primary w-full mt-10" ${hasActiveTradeReq ? 'disabled' : ''} data-action="submit-trade">
+        ${uiState.counteringNegId ? '수정 역제안 보내기' : hasActiveTradeReq ? '진행 중인 트레이드 협상 있음' : '협상 제안'}
+      </button>
     </div>
 
     ${(() => {

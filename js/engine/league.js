@@ -167,6 +167,7 @@ export class League {
     if (!this.pendingTrades) this.pendingTrades = [];
     if (!this.incomingTradeOffers) this.incomingTradeOffers = [];
     if (!this.tradeHistory) this.tradeHistory = [];
+    if (!this.draftPickOwnership || typeof this.draftPickOwnership !== 'object') this.draftPickOwnership = {};
     if (!this.capViolations) this.capViolations = {};
     if (!this.larryBirdByTeam) this.larryBirdByTeam = {};
     if (!this.captainsByTeam) this.captainsByTeam = {};
@@ -390,6 +391,7 @@ export class League {
     league.foreignRefreshUsed = 0;
     league.foreignSignCooldownDays = 0;
     league.teamSeasonHistory = {};
+    league.draftPickOwnership = {};
     league.miscRecords = {};
     league.liveStreaks = { batters: {}, pitchers: {}, teams: {} };
     league.seasonMilestonesAnnounced = {};
@@ -2969,6 +2971,9 @@ export class League {
   hireManager(managerId) {
     const oldMgr = this.getTeamManager(this.userTeamId);
     if (oldMgr) {
+      if ((oldMgr.contractYears || 0) <= 0) {
+        return { ok: false, msg: `${oldMgr.name} 감독의 계약이 만료되었습니다. 재계약 또는 계약 포기를 먼저 선택해 주세요.` };
+      }
       return { ok: false, msg: `현재 ${oldMgr.name} 감독과 계약(잔여 ${oldMgr.contractYears}년) 중입니다. 계약을 먼저 파기해야 새 감독을 선임할 수 있습니다.` };
     }
     const newMgr = this.managers.find((m) => m.id === managerId && !m.teamId);
@@ -2984,11 +2989,27 @@ export class League {
     return { ok: true, msg: `${newMgr.name} 감독을 선임했습니다.` };
   }
 
+  renewCurrentManager() {
+    const cur = this.getTeamManager(this.userTeamId);
+    if (!cur) return { ok: false, msg: '현재 선임된 감독이 없습니다.' };
+    if ((cur.contractYears || 0) > 0) {
+      return { ok: false, msg: `${cur.name} 감독은 아직 계약 기간(${cur.contractYears}년)이 남아 있습니다.` };
+    }
+    const team = this.getTeam(this.userTeamId);
+    cur.contractYears = 3;
+    if ((cur.championships || 0) > 0) {
+      cur.salary = Math.min(100000, Math.round(((cur.salary || 35000) * 1.05) / 1000) * 1000);
+    }
+    this.addNews(`[감독 재계약] ${team.fullName}, ${cur.name} 감독과 3년 재계약 체결! (연봉 ${(cur.salary / 10000).toFixed(1)}억)`, 'accent');
+    return { ok: true, msg: `${cur.name} 감독과 3년 재계약을 체결했습니다!` };
+  }
+
   fireCurrentManager() {
     const oldMgr = this.getTeamManager(this.userTeamId);
     if (!oldMgr) return { ok: false, msg: '현재 선임된 감독이 없습니다.' };
     const team = this.getTeam(this.userTeamId);
     let penaltyNote = '';
+    const wasExpired = (oldMgr.contractYears || 0) <= 0;
     if (oldMgr.contractYears > 0) {
       const severance = oldMgr.salary * oldMgr.contractYears;
       team.budget = Math.max(600000, team.budget - severance);
@@ -2997,8 +3018,13 @@ export class League {
       penaltyNote = ` (중도 계약 파기 페널티: 위약금 ${(severance / 10000).toFixed(1)}억, 신뢰도 -10, 명성 -5)`;
     }
     oldMgr.teamId = null;
-    this.addNews(`[감독 계약 파기] ${team.fullName}, ${oldMgr.name} 감독과 결별.${penaltyNote}`, 'warn');
-    return { ok: true, msg: `${oldMgr.name} 감독 계약을 해지했습니다.${penaltyNote}` };
+    this.addNews(
+      wasExpired
+        ? `[감독 계약 만료] ${team.fullName}, ${oldMgr.name} 감독과 재계약하지 않고 결별했습니다.`
+        : `[감독 계약 파기] ${team.fullName}, ${oldMgr.name} 감독과 결별.${penaltyNote}`,
+      'warn'
+    );
+    return { ok: true, msg: wasExpired ? `${oldMgr.name} 감독과 계약을 종료했습니다.` : `${oldMgr.name} 감독 계약을 해지했습니다.${penaltyNote}` };
   }
 
   releasePlayer(playerId) {
@@ -3269,6 +3295,8 @@ export class League {
   userDraftPick(playerId) {
     const d = this.offseason.draft;
     if (!d || d.completed) return { ok: false, msg: '진행 중인 드래프트가 없습니다.' };
+    const activeOrder = d.roundOrders?.[d.currentRound - 1] || (d.currentRound === 1 ? d.round1Order : d.normalOrder);
+    d.order = activeOrder;
     if (d.order[d.currentPickIndex] !== this.userTeamId) return { ok: false, msg: '우리 구단 차례가 아닙니다.' };
     const idx = d.pool.findIndex((p) => p.id === playerId);
     if (idx === -1) return { ok: false, msg: '이미 지명된 선수입니다.' };
@@ -3292,7 +3320,7 @@ export class League {
     const d = this.offseason.draft;
     if (!d) return;
     while (!d.completed && d.pool.length > 0) {
-      const activeOrder = d.currentRound === 1 ? d.round1Order : d.normalOrder;
+      const activeOrder = d.roundOrders?.[d.currentRound - 1] || (d.currentRound === 1 ? d.round1Order : d.normalOrder);
       d.order = activeOrder;
       const teamId = activeOrder[d.currentPickIndex];
       const pickIdx = teamId === this.userTeamId ? 0 : Math.min(d.pool.length - 1, this.rng.int(0, Math.min(3, d.pool.length - 1)));
@@ -3301,6 +3329,28 @@ export class League {
       if (teamId === this.userTeamId) this.trimTeamToRosterLimit(teamId, chosen.id);
     }
     d.completed = true;
+  }
+
+  // 드래프트 지명권 보유 여부 및 양도 관리 (1R / 2R / 3R 중복 트레이드 방지 + 실제 드래프트 반영!)
+  getDraftPickOwner(origTeamId, pk) {
+    if (!origTeamId || !pk) return origTeamId;
+    return this.draftPickOwnership?.[origTeamId]?.[pk] || origTeamId;
+  }
+
+  hasOwnDraftPick(teamId, pk) {
+    if (!teamId || !pk) return false;
+    return this.getDraftPickOwner(teamId, pk) === teamId;
+  }
+
+  transferDraftPick(origTeamId, pk, newOwnerTeamId) {
+    if (!origTeamId || !pk || !newOwnerTeamId) return;
+    this.draftPickOwnership = this.draftPickOwnership || {};
+    this.draftPickOwnership[origTeamId] = this.draftPickOwnership[origTeamId] || {};
+    this.draftPickOwnership[origTeamId][pk] = newOwnerTeamId;
+  }
+
+  resetDraftPickOwnership() {
+    this.draftPickOwnership = {};
   }
 
   extendPreFAPlayer(playerId, years, annualSalary) { return attemptPreFAExtension(this, playerId, years, annualSalary); }
@@ -3520,9 +3570,14 @@ export class League {
       if (stepId === 'GM_OFFERS' && this.offseason.gmReview?.fired && this.offseason.gmReview.offers.length > 0) {
         this.acceptGMOffer(this.offseason.gmReview.offers[0].teamId);
       }
-      if (stepId === 'MANAGER_MARKET' && !this.getTeamManager(this.userTeamId)) {
-        const freeMgrs = this.managers.filter((m) => !m.teamId).sort((a, b) => (b.tactics + b.dev) - (a.tactics + a.dev));
-        if (freeMgrs[0]) this.hireManager(freeMgrs[0].id);
+      if (stepId === 'MANAGER_MARKET') {
+        const curMgr = this.getTeamManager(this.userTeamId);
+        if (!curMgr) {
+          const freeMgrs = this.managers.filter((m) => !m.teamId).sort((a, b) => (b.tactics + b.dev) - (a.tactics + a.dev));
+          if (freeMgrs[0]) this.hireManager(freeMgrs[0].id);
+        } else if ((curMgr.contractYears || 0) <= 0) {
+          this.renewCurrentManager();
+        }
       }
       if (stepId === 'FOREIGN_SCOUT') {
         // 포스팅 해외파 복귀 요청 자동 처리 (로스터 여유 시 원소속 복귀 계약, 정원 초과 시 FA 합류 -> 선수 증발 방지!)

@@ -1925,6 +1925,17 @@ export function prepareRookieDraft(league) {
     }
   }
   const normalOrder = prevStandingsIds.slice().reverse();
+  // 트레이드로 양도된 1R/2R/3R 드래프트 지명권 소유권 반영!
+  const mapOwner = (orderArr, pk) => orderArr.map((tid) => (league.getDraftPickOwner ? league.getDraftPickOwner(tid, pk) : tid));
+  const roundOrders = [
+    mapOwner(round1Order, '1R'),
+    mapOwner(normalOrder, '2R'),
+    mapOwner(normalOrder, '3R'),
+    normalOrder.slice(),
+    normalOrder.slice()
+  ];
+  round1Order = roundOrders[0];
+  league.resetDraftPickOwnership?.();
 
   // Update overseas Korean pool -> get U-turn returnees for this draft!
   const uTurners = updateOverseasKoreansOffseason(league);
@@ -2015,6 +2026,7 @@ export function prepareRookieDraft(league) {
     currentPickIndex: 0,
     round1Order,
     normalOrder,
+    roundOrders,
     order: round1Order,
     pool: prospects,
     history: [],
@@ -2029,7 +2041,7 @@ export function prepareRookieDraft(league) {
 export function stepSingleRookieDraftAI(league) {
   const d = league.offseason.draft;
   if (!d || d.completed) return null;
-  const activeOrder = d.currentRound === 1 ? d.round1Order : d.normalOrder;
+  const activeOrder = d.roundOrders?.[d.currentRound - 1] || (d.currentRound === 1 ? d.round1Order : d.normalOrder);
   d.order = activeOrder;
   const teamId = activeOrder[d.currentPickIndex];
   if (teamId === league.userTeamId) return { isUserTurn: true };
@@ -2047,7 +2059,7 @@ export function advanceDraftToUserTurn(league) {
   if (!d || d.completed) return;
 
   while (!d.completed) {
-    const activeOrder = d.currentRound === 1 ? d.round1Order : d.normalOrder;
+    const activeOrder = d.roundOrders?.[d.currentRound - 1] || (d.currentRound === 1 ? d.round1Order : d.normalOrder);
     d.order = activeOrder;
     const teamId = activeOrder[d.currentPickIndex];
     if (teamId === league.userTeamId) break;
@@ -2931,6 +2943,26 @@ export function submitTradeNegotiation(league, {
 
   league.pendingTrades = league.pendingTrades || [];
 
+  // 이미 진행 중인 트레이드 요청이 있으면 다른 새 요청 불가! (기존 카운터 수정 역제안만 허용)
+  if (!existingNegId) {
+    const activeExisting = league.pendingTrades.find((n) => ['PENDING', 'ACCEPTED', 'COUNTER'].includes(n.status));
+    if (activeExisting) {
+      return { ok: false, msg: '이미 진행 중인 트레이드 요청이 있습니다. 기존 협상을 먼저 완료하거나 철회해 주세요.' };
+    }
+  }
+
+  // 지명권 보유 여부 검증 (이미 양도한 지명권 중복 요청 차단!)
+  for (const pk of userPicks) {
+    if (league.hasOwnDraftPick && !league.hasOwnDraftPick(league.userTeamId, pk)) {
+      return { ok: false, msg: `우리 구단은 ${pk} 지명권을 보유하고 있지 않습니다.` };
+    }
+  }
+  for (const pk of partnerPicks) {
+    if (league.hasOwnDraftPick && !league.hasOwnDraftPick(partnerId, pk)) {
+      return { ok: false, msg: `${league.getTeam(partnerId)?.short || '상대'} 구단은 ${pk} 지명권을 보유하고 있지 않습니다.` };
+    }
+  }
+
   // 기존 카운터 협상에 대한 유저 수정 역제안 처리!
   if (existingNegId) {
     const existing = league.pendingTrades.find((n) => n.id === existingNegId && n.status === 'COUNTER');
@@ -3133,7 +3165,7 @@ export function evaluateSingleNegotiation(league, neg, { noCounter = false } = {
     // AI가 구단 상황·방향성에 맞춰 지명권 / 선수 / 현금 중 하나로 역제안(Counter-Offer) 생성!
     neg.status = 'COUNTER';
     neg.counterCount = countersSoFar + 1;
-    const availUserPicks = ['3R', '2R', '1R'].filter((pk) => !neg.userPicks.includes(pk));
+    const availUserPicks = ['3R', '2R', '1R'].filter((pk) => !neg.userPicks.includes(pk) && (!league.hasOwnDraftPick || league.hasOwnDraftPick(league.userTeamId, pk)));
     const userNotIncluded = league.getTeamPlayers(league.userTeamId)
       .filter((p) => !neg.userPlayerIds.includes(p.id) && !p.isForeign && !p.isAsiaQuarter && !league.isPlayerCaptain?.(p.id, league.userTeamId));
 
@@ -3235,6 +3267,20 @@ export function finalizeAcceptedTrade(league, negId, acceptCounter = false) {
     return { ok: false, msg: '포함된 선수의 상태(이적·은퇴·주장 지정 등)가 변경되어 트레이드 협상이 취소되었습니다.' };
   }
 
+  // 지명권 보유 여부 최종 재검증
+  for (const pk of finalUserPicks) {
+    if (league.hasOwnDraftPick && !league.hasOwnDraftPick(league.userTeamId, pk)) {
+      league.pendingTrades = (league.pendingTrades || []).filter((n) => n.id !== negId);
+      return { ok: false, msg: `우리 구단의 ${pk} 지명권이 이미 양도되어 트레이드 협상이 취소되었습니다.` };
+    }
+  }
+  for (const pk of neg.partnerPicks || []) {
+    if (league.hasOwnDraftPick && !league.hasOwnDraftPick(neg.partnerId, pk)) {
+      league.pendingTrades = (league.pendingTrades || []).filter((n) => n.id !== negId);
+      return { ok: false, msg: `${partnerTeam?.short || '상대'} 구단의 ${pk} 지명권이 이미 양도되어 트레이드 협상이 취소되었습니다.` };
+    }
+  }
+
   const uNames = [];
   const pNames = [];
   for (const p of userPlayersValid) {
@@ -3245,6 +3291,8 @@ export function finalizeAcceptedTrade(league, negId, acceptCounter = false) {
     snapshotTradeSplit(p, p.teamId);
     p.teamId = league.userTeamId; p.oneClubYears = 0; p.tradeRequested = false; pNames.push(p.name);
   }
+  for (const pk of finalUserPicks) league.transferDraftPick?.(league.userTeamId, pk, neg.partnerId);
+  for (const pk of neg.partnerPicks || []) league.transferDraftPick?.(neg.partnerId, pk, league.userTeamId);
   if (totalCash !== 0) {
     userTeam.budget = Math.max(600000, userTeam.budget - totalCash);
     partnerTeam.budget = Math.max(600000, partnerTeam.budget + totalCash);
@@ -3506,8 +3554,10 @@ export function processAIToAITrades(league) {
     if (!pkgA) pkgA = tryOneToOne() || tryTwoForOne();
   } else {
     // 선수 + 지명권 또는 현금 패키지
-    const usePick = league.rng.chance(0.55);
-    const pickLbl = league.rng.chance(0.45) ? '2R' : '3R';
+    const candPickLbl = league.rng.chance(0.45) ? '2R' : '3R';
+    const canUsePick = !league.hasOwnDraftPick || league.hasOwnDraftPick(teamA.id, candPickLbl);
+    const usePick = canUsePick && league.rng.chance(0.55);
+    const pickLbl = candPickLbl;
     const addVal = usePick ? (TRADE_PICK_VALUE[pickLbl] || 22) : 18;
     const neededPlayerVal = Math.max(12, valB - addVal);
     const matchA = candA
@@ -3541,6 +3591,7 @@ export function processAIToAITrades(league) {
     tAObj.budget = Math.max(500000, (tAObj.budget || 1000000) - cashToB);
     tBObj.budget = (tBObj.budget || 1000000) + cashToB;
   }
+  for (const pk of picksToB) league.transferDraftPick?.(teamA.id, pk, teamB.id);
 
   league.trimTeamToRosterLimit?.(teamA.id, pkgB[0].id);
   league.trimTeamToRosterLimit?.(teamB.id, pkgA[0].id);
@@ -3615,7 +3666,7 @@ export function generateIncomingAITradeOffer(league) {
       offerPlayers = [sorted[0].p, sorted[1].p];
     } else if (sorted.length === 1) {
       offerPlayers = [sorted[0].p];
-      if (targetOfferVal - sorted[0].v >= 95) offerPicks = ['3R'];
+      if (targetOfferVal - sorted[0].v >= 95 && (!league.hasOwnDraftPick || league.hasOwnDraftPick(partnerId, '3R'))) offerPicks = ['3R'];
     }
   }
   if (!offerPlayers.length) return null;
@@ -3672,6 +3723,13 @@ export function resolveIncomingAITradeOffer(league, offerId, accept) {
     };
   }
 
+  for (const pk of offer.partnerPicks || []) {
+    if (league.hasOwnDraftPick && !league.hasOwnDraftPick(offer.partnerId, pk)) {
+      league.incomingTradeOffers.splice(idx, 1);
+      return { ok: false, msg: `상대 구단의 ${pk} 지명권이 이미 양도되어 제안이 취소되었습니다.` };
+    }
+  }
+
   for (const p of uPlayers) {
     recordMidSeasonTradeSplit(league, p, league.userTeamId);
     p.teamId = offer.partnerId;
@@ -3684,6 +3742,7 @@ export function resolveIncomingAITradeOffer(league, offerId, accept) {
     p.oneClubYears = 0;
     p.tradeRequested = false;
   }
+  for (const pk of offer.partnerPicks || []) league.transferDraftPick?.(offer.partnerId, pk, league.userTeamId);
   league.trimTeamToRosterLimit?.(offer.partnerId);
   league.incomingTradeOffers.splice(idx, 1);
 

@@ -201,6 +201,20 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
     if (isSub) return `<td class="left text-dim" style="padding-left:10px">└ ${tObj ? renderTeamLogo(tObj, 18) : esc(r.teamShort)}</td>`;
     if (r.splits && r.splits.length > 1) {
       const open = !!expandedSplits[r.splitKey];
+      const orderedTeams = [];
+      for (const sp of r.splits) {
+        const spTeam = sp.teamId ? league.getTeam(sp.teamId) : league.teams.find((x) => x.short === sp.teamShort);
+        if (!spTeam) continue;
+        if (orderedTeams.length === 0 || orderedTeams[orderedTeams.length - 1].id !== spTeam.id) {
+          orderedTeams.push(spTeam);
+        }
+      }
+      if (orderedTeams.length >= 2) {
+        const logosHtml = orderedTeams.map((tm, idx) => `
+          <span style="display:inline-flex;align-items:center;justify-content:center;border-radius:50%;background:#0f172a;box-shadow:0 0 0 1.5px #0f172a;position:relative;z-index:${idx + 1};${idx > 0 ? 'margin-left:-7px;' : ''}">${renderTeamLogo(tm, 20)}</span>
+        `).join('');
+        return `<td class="left"><span class="link-name" data-action="toggle-split" data-key="${r.splitKey}" style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;vertical-align:middle"><span style="display:inline-flex;align-items:center">${logosHtml}</span><span class="fs-10 text-gold">${open ? '▲' : '▼'}</span></span></td>`;
+      }
       return `<td class="left"><span class="link-name text-gold fw-700" data-action="toggle-split" data-key="${r.splitKey}">${esc(r.teamDisplay || '두팀')} ${open ? '▲' : '▼'}</span></td>`;
     }
     if (r.isOverseas) {
@@ -517,7 +531,7 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
             `;
           })()}
 
-          ${canPreFA ? `
+          ${canPreFA && !uiState?.inMatchScreen ? `
             <div class="card gold-border">
               <div class="card-title mb-6">📝 비FA 사전 다년 연장계약 제안</div>
               <div class="row" style="flex-wrap:wrap;gap:6px">
@@ -536,7 +550,7 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
             </div>
           ` : ''}
 
-          ${isMyPlayer ? `
+          ${isMyPlayer && !uiState?.inMatchScreen ? `
             <div class="row mt-10" style="flex-wrap:wrap">
               ${!p.isForeign && !p.isAsiaQuarter && (p.rosterLevel === 1 || isCaptain) ? `<button class="btn ${isCaptain ? 'btn-primary' : 'btn-secondary'} btn-sm" style="flex:1" data-action="toggle-captain" data-id="${p.id}">${isCaptain ? `C✓ ${captainRoleLabel} 해제` : `C ${captainRoleLabel} 지정`}</button>` : ''}
               ${canLarryBird && !isLarryBird ? `<button class="btn btn-secondary btn-sm" style="flex:1" data-action="set-larry-bird" data-id="${p.id}">래리 버드 지정</button>` : ''}

@@ -11,7 +11,7 @@ import { renderLeagueView } from './views/leagueView.js';
 import { renderHistoryView, renderBingoSearchResultsHtml } from './views/historyView.js';
 import { renderPlayerModal } from './views/playerModal.js';
 
-const CACHE_VERSION = 'baeknyeon-baseball-v67';
+const CACHE_VERSION = 'baeknyeon-baseball-v68';
 
 const uiState = {
   tab: 'match',
@@ -103,6 +103,10 @@ const simRuntime = {
   livePitchIdx: 0,
   liveHalfIdx: 0,
   batchRemaining: 0,
+  batchTotal: 0,
+  batchWins: 0,
+  batchLosses: 0,
+  batchDraws: 0,
   batchCancelAfterCurrent: false,
   fastSkipTo9: false,
   fastPostseasonSeries: false,
@@ -140,7 +144,7 @@ if ('serviceWorker' in navigator) {
     window.location.reload();
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js?v=67').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=68').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   });
@@ -329,6 +333,8 @@ function startNextFastPostseasonGame(targetStage) {
     saveAndRender();
     return;
   }
+  // 경기 시뮬레이션 완료 직후 즉시 저장 (경기 중 창 닫기/나가기 시에도 경기 결과 확정 유지!)
+  league.saveToLocal();
   uiState.boxSide = null;
   uiState.inMatchScreen = true;
   uiState.lastScreenGame = gameObj;
@@ -365,6 +371,26 @@ function startNextFastPostseasonGame(targetStage) {
   });
 }
 
+function recordBatchGameOutcome(gameObj) {
+  if (!league || !gameObj || gameObj._batchCounted) return;
+  if (gameObj.isNationalGame || gameObj.isAllStarGame) return;
+  const uid = league.userTeamId;
+  if (gameObj.awayId !== uid && gameObj.homeId !== uid) return;
+  gameObj._batchCounted = true;
+  const myScore = gameObj.awayId === uid ? gameObj.awayScore : gameObj.homeScore;
+  const oppScore = gameObj.awayId === uid ? gameObj.homeScore : gameObj.awayScore;
+  if (myScore > oppScore) simRuntime.batchWins += 1;
+  else if (myScore < oppScore) simRuntime.batchLosses += 1;
+  else simRuntime.batchDraws += 1;
+}
+
+function resetBatchRecord(total = 0) {
+  simRuntime.batchTotal = total;
+  simRuntime.batchWins = 0;
+  simRuntime.batchLosses = 0;
+  simRuntime.batchDraws = 0;
+}
+
 // Auto-batch match runner: ALWAYS enters Match Screen and plays N games sequentially!
 function startNextBatchGame() {
   if (!league || league.phase !== 'REGULAR' || simRuntime.batchRemaining <= 0) {
@@ -381,6 +407,8 @@ function startNextBatchGame() {
     saveAndRender();
     return;
   }
+  // 경기 시뮬레이션 완료 직후 즉시 저장 (경기 중 창 닫기/나가기 시에도 경기 결과 확정 유지!)
+  league.saveToLocal();
   uiState.boxSide = null;
   uiState.inMatchScreen = true;
   uiState.lastScreenGame = gameObj;
@@ -389,6 +417,7 @@ function startNextBatchGame() {
   startLivePitchReplay(gameObj, () => {
     const a = league.getTeam(gameObj.awayId).short;
     const h = league.getTeam(gameObj.homeId).short;
+    recordBatchGameOutcome(gameObj);
     simRuntime.batchRemaining = Math.max(0, (simRuntime.batchRemaining || 1) - 1);
 
     if (prevPhase === 'REGULAR' && league.phase === 'POSTSEASON') {
@@ -1011,11 +1040,49 @@ function renderClubHistoryModal(league, teamId) {
   const rows = league.getClubHistory(teamId) || [];
   const totalW = rows.reduce((s, r) => s + (r.w || 0), 0);
   const totalL = rows.reduce((s, r) => s + (r.l || 0), 0);
+  const totalD = rows.reduce((s, r) => s + (r.d || 0), 0);
   const totalPct = (totalW + totalL) > 0 ? (totalW / (totalW + totalL)).toFixed(3) : '.000';
   const ksChampCount = Math.max(team.championships || 0, rows.filter((r) => r.ksChamp).length);
   const regChampCount = rows.filter((r) => r.regChamp).length;
   const retiredNumCount = (league.retiredNumbers || []).filter((r) => r.teamId === teamId).length;
   const hofCount = (league.hof || []).filter((h) => h.primaryTeamId === teamId).length;
+
+  const uniqueMgrs = new Set(
+    rows
+      .map((r) => (r.managerId || r.managerName || '').trim())
+      .filter((v) => v && v !== '-')
+  );
+  const totalR = rows.reduce((s, r) => s + (r.teamR || 0), 0);
+  const totalHr = rows.reduce((s, r) => s + (r.teamHr || 0), 0);
+  const totalSb = rows.reduce((s, r) => s + (r.teamSb || 0), 0);
+  const totalErr = rows.reduce((s, r) => s + (r.teamErr || 0), 0);
+  const totalSo = rows.reduce((s, r) => s + (r.teamSo || 0), 0);
+  const totalSv = rows.reduce((s, r) => s + (r.teamSv || 0), 0);
+  const avgRows = rows.filter((r) => Number(r.teamAvg || 0) > 0);
+  const opsRows = rows.filter((r) => Number(r.teamOps || 0) > 0);
+  const eraRows = rows.filter((r) => Number(r.teamEra || 0) > 0);
+  const careerAvg = avgRows.length ? avgRows.reduce((s, r) => s + Number(r.teamAvg || 0), 0) / avgRows.length : 0;
+  const careerOps = opsRows.length ? opsRows.reduce((s, r) => s + Number(r.teamOps || 0), 0) / opsRows.length : 0;
+  const careerEra = eraRows.length ? eraRows.reduce((s, r) => s + Number(r.teamEra || 0), 0) / eraRows.length : 0;
+  const careerSummaryRow = rows.length > 0 ? `
+    <tr class="highlight-user fw-700">
+      <td class="left fw-700">통산</td>
+      <td class="left">${uniqueMgrs.size > 0 ? `${uniqueMgrs.size}명` : '-'}</td>
+      <td>${totalW}-${totalL}${totalD ? `-${totalD}` : ''}</td>
+      <td class="fw-700">${totalPct}</td>
+      <td><b class="text-gold">우승 ${ksChampCount}회</b></td>
+      <td>${totalR}</td>
+      <td class="fw-700 text-gold">${totalHr}</td>
+      <td>${totalSb}</td>
+      <td class="fw-700 text-gold">${fmtAvg(careerAvg)}</td>
+      <td>${careerOps.toFixed(3)}</td>
+      <td>${totalErr}</td>
+      <td class="fw-700 text-gold">${fmtEra(careerEra)}</td>
+      <td>${totalSo}</td>
+      <td>${totalSv}</td>
+      <td>-</td>
+    </tr>
+  ` : '';
 
   return `
     <div class="modal-backdrop" data-action="close-club">
@@ -1048,6 +1115,7 @@ function renderClubHistoryModal(league, teamId) {
                   </tr>
                 </thead>
                 <tbody>
+                  ${careerSummaryRow}
                   ${rows.map((r) => `
                     <tr class="${r.ksChamp ? 'highlight-user' : r.regChamp ? 'club-reg1-row' : ''}">
                       <td class="left fw-700">${r.year}</td>
@@ -1705,11 +1773,16 @@ function renderMatchScreen() {
       ? `⭐ ${esc(away?.fullName || '드림 올스타')} vs ${esc(home?.fullName || '나눔 올스타')}`
       : (away && home ? `🏟️ ${esc(away.short)} vs ${esc(home.short)}` : '🏟️ 경기 중계');
   const fastPsBusy = Boolean(simRuntime.fastPostseasonSeries);
+  const showBatchRec = !g?.isNationalGame && !g?.isAllStarGame && !fastPsBusy
+    && ((simRuntime.batchTotal || 0) > 0 || (simRuntime.batchWins + simRuntime.batchLosses + simRuntime.batchDraws) > 0);
+  const batchRecTxt = showBatchRec
+    ? ` · 이번 진행 ${simRuntime.batchWins}승 ${simRuntime.batchLosses}패${simRuntime.batchDraws ? ` ${simRuntime.batchDraws}무` : ''}`
+    : '';
   const subTxt = isLive
-    ? (fastPsBusy ? `⏩ ${esc(g?.dateLabel || '포스트시즌')} 고속 진행 중` : batchLeft > 1 ? `🔴 자동진행 (남은 ${batchLeft}G)` : (g?.isNationalGame ? `🔴 ${esc(g.dateLabel || '국제대회')} 진행 중` : '🔴 경기 진행 중'))
+    ? (fastPsBusy ? `⏩ ${esc(g?.dateLabel || '포스트시즌')} 고속 진행 중` : batchLeft > 1 ? `🔴 자동진행 (남은 ${batchLeft}G)${batchRecTxt}` : (g?.isNationalGame ? `🔴 ${esc(g.dateLabel || '국제대회')} 진행 중` : `🔴 경기 진행 중${batchRecTxt}`))
     : fastPsBusy
       ? '⏩ 다음 경기 준비 중...'
-      : (g?.isNationalGame ? `✅ ${esc(g.dateLabel || '국제대회')} 종료` : '✅ 경기 종료');
+      : (g?.isNationalGame ? `✅ ${esc(g.dateLabel || '국제대회')} 종료` : `✅ 경기 종료${batchRecTxt}`);
 
   elHeader.innerHTML = `
     <div class="header-row">
@@ -1720,8 +1793,8 @@ function renderMatchScreen() {
         </div>
       </div>
       <div class="row" style="gap:6px">
-        <button class="btn btn-secondary btn-xs" ${isLive || batchLeft > 0 || fastPsBusy ? 'disabled' : ''} data-action="exit-match-screen">
-          ${isLive || batchLeft > 0 || fastPsBusy ? '진행 중' : '나가기'}
+        <button class="btn btn-secondary btn-xs" data-action="exit-match-screen">
+          나가기
         </button>
         <button class="icon-btn" title="설정" data-action="open-settings">⚙️</button>
       </div>
@@ -2618,9 +2691,13 @@ document.addEventListener('click', (e) => {
 
   // Dedicated Match Screen & Stove League Screen controls
   if (action === 'exit-match-screen') {
-    if (simRuntime.mode === 'LIVE_GAME' || simRuntime.batchRemaining > 0) {
-      showToast('경기 종료 후 나갈 수 있습니다.'); return;
+    const wasPlaying = simRuntime.mode === 'LIVE_GAME' || simRuntime.batchRemaining > 0 || Boolean(simRuntime.fastPostseasonSeries);
+    if (wasPlaying) {
+      stopSimulation(true);
+      if (league) league.saveToLocal();
+      showToast('현재 경기가 종료 처리되었습니다.');
     }
+    resetBatchRecord(0);
     uiState.inMatchScreen = false;
     uiState.lastScreenGame = null;
     elMain.scrollTop = 0;
@@ -2678,6 +2755,7 @@ document.addEventListener('click', (e) => {
     const rawN = Number(document.getElementById('match-games-input')?.value || uiState.matchAutoGames || 1);
     const n = Math.min(remain, Math.max(1, rawN));
     uiState.matchAutoGames = n;
+    resetBatchRecord(n);
     simRuntime.batchRemaining = n;
     simRuntime.batchCancelAfterCurrent = false;
     startNextBatchGame();
@@ -2688,6 +2766,11 @@ document.addEventListener('click', (e) => {
     if (!league.getTeamCaptain(league.userTeamId)) {
       showToast('팀 캡틴(주장)을 먼저 지정해야 경기를 진행할 수 있습니다.');
       return;
+    }
+    if (uiState.inMatchScreen) {
+      simRuntime.batchTotal = (simRuntime.batchTotal || 0) + 1;
+    } else {
+      resetBatchRecord(1);
     }
     simRuntime.batchRemaining = 1;
     simRuntime.batchCancelAfterCurrent = false;
@@ -2704,12 +2787,19 @@ document.addEventListener('click', (e) => {
     const fastOther = league.settings?.fastOtherPostseason !== false && !league.isUserInCurrentPostseasonSeries();
     if (fastOther) {
       const targetStage = league.postseasonState?.stage;
+      resetBatchRecord(0);
       simRuntime.batchCancelAfterCurrent = false;
       startNextFastPostseasonGame(targetStage);
       return;
     }
     const gameObj = league.stepPostseasonGame(true);
     if (!gameObj) return;
+    league.saveToLocal();
+    if (uiState.inMatchScreen) {
+      simRuntime.batchTotal = (simRuntime.batchTotal || 0) + 1;
+    } else {
+      resetBatchRecord(1);
+    }
     simRuntime.fastPostseasonSeries = false;
     simRuntime.psSeriesStage = null;
     uiState.boxSide = null;
@@ -2717,6 +2807,7 @@ document.addEventListener('click', (e) => {
     uiState.lastScreenGame = gameObj;
     elMain.scrollTop = 0;
     startLivePitchReplay(gameObj, () => {
+      recordBatchGameOutcome(gameObj);
       if (league.postseasonState?.stage === 'DONE') showToast(`🏆 ${league.getTeam(league.postseasonState.championId).fullName} 우승 확정!`);
       else showToast(`${gameObj.dateLabel} 종료!`);
     });
@@ -2835,9 +2926,16 @@ document.addEventListener('click', (e) => {
       showToast('구단주 평가 / 해외 포스팅 요청 처리를 먼저 완료하세요.');
       return;
     }
-    if (curStepId === 'MANAGER_MARKET' && !league.getTeamManager(league.userTeamId)) {
-      showToast('감독을 먼저 선임해야 다음 단계로 넘어갈 수 있습니다.');
-      return;
+    if (curStepId === 'MANAGER_MARKET') {
+      const curMgr = league.getTeamManager(league.userTeamId);
+      if (!curMgr) {
+        showToast('감독을 먼저 선임해야 다음 단계로 넘어갈 수 있습니다.');
+        return;
+      }
+      if ((curMgr.contractYears || 0) <= 0) {
+        showToast(`${curMgr.name} 감독의 계약이 만료되었습니다. 재계약 또는 계약 포기를 먼저 선택하세요.`);
+        return;
+      }
     }
     if ((curStepId === 'ROSTER_FINANCE' || curStepId === 'SPRING_CAMP') && !league.hasTeamCaptain(league.userTeamId)) {
       showToast('타자 캡틴과 투수 캡틴을 모두 지정해야 다음 단계로 넘어갈 수 있습니다.');
@@ -2913,6 +3011,7 @@ document.addEventListener('click', (e) => {
     if (simRuntime.mode !== 'IDLE') return;
     const m = league.stepNationalMatch();
     if (!m) return;
+    league.saveToLocal();
     // #1 국가대표 경기도 실제 KBO 경기와 완전히 동일한 전용 경기장 1구 1구 실황 중계로 입장!
     uiState.boxSide = null;
     uiState.inMatchScreen = true;
@@ -3121,6 +3220,10 @@ document.addEventListener('click', (e) => {
     saveAndRender();
     return;
   }
+  if (action === 'renew-manager') {
+    const r = league.renewCurrentManager();
+    showToast(r.msg); saveAndRender(); return;
+  }
   if (action === 'fire-manager') {
     const cur = league.getTeamManager(league.userTeamId);
     if (cur && cur.contractYears > 0) {
@@ -3232,8 +3335,18 @@ document.addEventListener('click', (e) => {
   if (action === 'toggle-trade-user') { toggleArr(uiState.tradeUserIds, btn.dataset.id, 4, '선수는'); render(); return; }
   if (action === 'toggle-trade-partner') { toggleArr(uiState.tradePartnerIds, btn.dataset.id, 4, '선수는'); render(); return; }
   if (action === 'toggle-trade-third') { toggleArr(uiState.tradeThirdIds, btn.dataset.id, 4, '선수는'); render(); return; }
-  if (action === 'toggle-trade-upick') { toggleArr(uiState.tradeUserPicks, btn.dataset.val, 3, '지명권은'); render(); return; }
-  if (action === 'toggle-trade-ppick') { toggleArr(uiState.tradePartnerPicks, btn.dataset.val, 3, '지명권은'); render(); return; }
+  if (action === 'toggle-trade-upick') {
+    const pk = btn.dataset.val;
+    if (!league.hasOwnDraftPick(league.userTeamId, pk)) { showToast(`우리 구단은 ${pk} 지명권을 보유하고 있지 않습니다.`); return; }
+    toggleArr(uiState.tradeUserPicks, pk, 3, '지명권은'); render(); return;
+  }
+  if (action === 'toggle-trade-ppick') {
+    const pk = btn.dataset.val;
+    const rivals = league.teams.filter((t) => t.id !== league.userTeamId);
+    const partnerId = uiState.tradePartnerId || rivals[0]?.id;
+    if (!league.hasOwnDraftPick(partnerId, pk)) { showToast(`${league.getTeam(partnerId)?.short || '상대'} 구단은 ${pk} 지명권을 보유하고 있지 않습니다.`); return; }
+    toggleArr(uiState.tradePartnerPicks, pk, 3, '지명권은'); render(); return;
+  }
 
   if (action === 'load-counter-trade') {
     const neg = (league.pendingTrades || []).find((n) => n.id === btn.dataset.id && n.status === 'COUNTER');
