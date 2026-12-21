@@ -5,7 +5,7 @@ import {
   getScheduledTournamentsForYear,
   generateKoreanName
 } from '../data/constants.js';
-import { createPlayer, calcOVR, isPitcher, createEmptyStats } from './player.js';
+import { createPlayer, calcOVR, isPitcher, createEmptyStats, appendOverseasSeasonHistory } from './player.js';
 import { simulateGame } from './simulator.js';
 import { clamp } from './rng.js';
 
@@ -235,9 +235,79 @@ function createWorldNationalPlayer(league, countryMeta, pos, ageOverride = null,
     ovr,
     peakAge: rng.int(26, 31),
     league: latest?.league || lgCode,
+    lastStatYear: curYear,
+    lastAgedYear: curYear,
     retired: false,
     history
   };
+}
+
+function ensureCountryRosterUpToYear(league, countryName, targetYear) {
+  const roster = league.worldNationalPlayers?.[countryName];
+  const meta = COUNTRY_META_MAP.get(countryName);
+  if (!meta || !Array.isArray(roster)) return;
+  const rng = league.rng;
+  const startYr = league.startYear || 2026;
+  const yrTarget = Number(targetYear || league.year || 2026);
+
+  for (const p of roster) {
+    if (!p || p.retired) continue;
+    p.history = p.history || [];
+    const lastHistYr = p.history.length ? Math.max(...p.history.map((h) => Number(h.year || 0))) : (yrTarget - 1);
+    const startSimYr = Math.max(lastHistYr + 1, p.lastStatYear ? (p.lastStatYear + 1) : (lastHistYr + 1));
+    if (startSimYr > yrTarget) continue;
+    for (let y = startSimYr; y <= yrTarget; y++) {
+      if ((p.lastAgedYear || lastHistYr) < y) {
+        p.age += 1;
+        p.lastAgedYear = y;
+      }
+      const drift = p.age <= (p.peakAge || 28)
+        ? rng.gaussian(1.1, 2.2)
+        : p.age >= 33
+          ? rng.gaussian(-2.4, 2.2)
+          : rng.gaussian(-0.2, 1.9);
+      const pull = (meta.baseOvr - p.ovr) * 0.08;
+      p.ovr = clamp(Math.round(p.ovr + drift + pull), 45, 138);
+      p.league = assignLeagueForWorldPlayer(meta, p.ovr, rng, y, startYr);
+      if (!p.history.some((h) => Number(h.year) === y)) {
+        p.history.push(simulateWorldPlayerSeasonLine(rng, p.pos, p.league, p.ovr, y));
+        if (p.history.length > 12) p.history.shift();
+      }
+      p.lastStatYear = y;
+    }
+  }
+}
+
+export function ensureOverseasKoreanHistoryUpToYear(league, targetYear) {
+  const yrTarget = Number(targetYear || league.year || 2026);
+  const rng = league.rng;
+  for (const p of league.overseasKoreans || []) {
+    if (!p) continue;
+    p.history = p.history || [];
+    const lastHistYr = p.history.length
+      ? Math.max(...p.history.map((h) => Number(h.year || 0)))
+      : (yrTarget - 1);
+    if (lastHistYr >= yrTarget) continue;
+    const totalMissing = yrTarget - lastHistYr;
+    for (let i = 0; i < totalMissing; i++) {
+      const y = lastHistYr + 1 + i;
+      if (!p.history.some((h) => Number(h.year) === y)) {
+        appendOverseasSeasonHistory(p, y, rng, i, totalMissing);
+      }
+    }
+    p.history.sort((a, b) => Number(a.year || 0) - Number(b.year || 0));
+  }
+}
+
+export function backfillAllOverseasHistories(league, targetYear = null) {
+  const defaultEndYr = (league.phase === 'OFFSEASON' || league.phase === 'POSTSEASON' || (league.currentDay || 0) >= (league.seasonGames || 144))
+    ? (league.year || 2026)
+    : Math.max(league.startYear || 2026, (league.year || 2026) - 1);
+  const endYr = Number(targetYear ?? defaultEndYr);
+  for (const countryName of Object.keys(league.worldNationalPlayers || {})) {
+    ensureCountryRosterUpToYear(league, countryName, endYr);
+  }
+  ensureOverseasKoreanHistoryUpToYear(league, endYr);
 }
 
 export function getOrCreateCountryRoster(league, countryName) {
@@ -253,6 +323,8 @@ export function getOrCreateCountryRoster(league, countryName) {
       existing.push(createWorldNationalPlayer(league, meta, needPositions[i]));
     }
   }
+  // 매 시즌 국제대회 진입 시 해외 국가대표 선수들의 최신 연도(league.year) 해외 성적을 자동 반영!
+  ensureCountryRosterUpToYear(league, countryName, league.year);
   return league.worldNationalPlayers[countryName];
 }
 
@@ -265,7 +337,7 @@ export function getWorldPlayerById(league, worldPlayerId) {
   return league.retiredWorldPlayers?.[worldPlayerId] || null;
 }
 
-// 매년 오프시즌: 해외 국가대표 선수들 나이 증가, 리그 성적 추가, 은퇴 및 세대교체 진행!
+// 매년 오프시즌: 해외 국가대표 선수들 최신 시즌 성적 반영, 은퇴 및 세대교체 진행!
 export function advanceWorldNationalRosters(league) {
   league.worldNationalPlayers = league.worldNationalPlayers || {};
   league.retiredWorldPlayers = league.retiredWorldPlayers || {};
@@ -275,27 +347,11 @@ export function advanceWorldNationalRosters(league) {
   for (const [countryName, roster] of Object.entries(league.worldNationalPlayers)) {
     const meta = COUNTRY_META_MAP.get(countryName);
     if (!meta || !Array.isArray(roster)) continue;
+    ensureCountryRosterUpToYear(league, countryName, simYear);
     const nextRoster = [];
     const retiredPositions = [];
 
     for (const p of roster) {
-      p.age += 1;
-      const drift = p.age <= p.peakAge
-        ? rng.gaussian(1.1, 2.2)
-        : p.age >= 33
-          ? rng.gaussian(-2.4, 2.2)
-          : rng.gaussian(-0.2, 1.9);
-      // 국가 기준 전력 쪽으로 완만하게 수렴하면서 매년 미세하게 변동!
-      const pull = (meta.baseOvr - p.ovr) * 0.08;
-      p.ovr = clamp(Math.round(p.ovr + drift + pull), 45, 138);
-      p.league = assignLeagueForWorldPlayer(meta, p.ovr, rng, simYear, league.startYear || 2026);
-      const line = simulateWorldPlayerSeasonLine(rng, p.pos, p.league, p.ovr, simYear);
-      p.history = p.history || [];
-      if (!p.history.some((h) => h.year === simYear)) {
-        p.history.push(line);
-        if (p.history.length > 8) p.history.shift();
-      }
-
       const shouldRet = p.age >= 39 || (p.age >= 35 && rng.chance(0.40)) || (p.age >= 33 && p.ovr < meta.baseOvr - 10 && rng.chance(0.45));
       if (shouldRet) {
         p.retired = true;
@@ -496,6 +552,8 @@ export function createInitialOverseasKoreans(rng, nextIdFn, year, usedNames = nu
 export function updateOverseasKoreansOffseason(league) {
   // 해외 국가대표 영속 선수단도 매년 함께 성장/성적 누적/은퇴/세대교체!
   advanceWorldNationalRosters(league);
+  // 누락된 과거 연도부터 올해(league.year)까지 해외파 성적 일괄 보충!
+  ensureOverseasKoreanHistoryUpToYear(league, league.year);
 
   const uTurnCandidates = [];
   const nextPool = [];
@@ -586,6 +644,7 @@ export function updateOverseasKoreansOffseason(league) {
 
 export function getEligibleNationalPool(league, tournament) {
   const domestic = league.players.filter((p) => p.teamId && !p.isForeign && !p.isAsiaQuarter);
+  ensureOverseasKoreanHistoryUpToYear(league, league.year);
   const overseas = (league.overseasKoreans || []).filter((p) => !p.pendingUTurn);
   const all = [...domestic, ...overseas];
 

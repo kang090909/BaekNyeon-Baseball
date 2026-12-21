@@ -624,31 +624,68 @@ export function renderOffseasonHub(league, uiState, simRuntime) {
         ${lineupPreviewHtml}
 
         <div class="card">
-          <div class="card-title mb-6">소집 후보</div>
-          ${candidates.slice(0, 50).map((p) => {
-            const isSel = selSet.has(p.id);
-            const isWc = t.maxAge && p.age > t.maxAge;
-            const team = p.teamId ? league.getTeam(p.teamId) : null;
+          <div class="card-head">
+            <div class="card-title">소집 후보</div>
+            <span class="fs-11 text-dim">총 ${candidates.length}명</span>
+          </div>
+          ${(() => {
+            const ntF = uiState.ntCandFilter || 'ALL';
+            const filterChips = [
+              { id: 'ALL', lbl: '전체' },
+              { id: 'SELECTED', lbl: `선발됨 (${selectedPlayers.length})` },
+              { id: 'SP', lbl: '선발' },
+              { id: 'RP', lbl: '불펜' },
+              { id: 'C', lbl: '포수' },
+              { id: 'IF', lbl: '내야' },
+              { id: 'OF', lbl: '외야' }
+            ];
+            let shown = candidates.filter((p) => {
+              if (ntF === 'SELECTED') return selSet.has(p.id);
+              if (ntF === 'SP') return p.pos === 'SP';
+              if (ntF === 'RP') return p.pos === 'RP';
+              if (ntF === 'C') return p.pos === 'C';
+              if (ntF === 'IF') return ['1B', '2B', '3B', 'SS'].includes(p.pos);
+              if (ntF === 'OF') return ['LF', 'CF', 'RF'].includes(p.pos);
+              return true;
+            });
+            // 선발된 선수가 오버롤이 낮더라도 항상 상단에서 확인·해제 가능하도록 우선 정렬!
+            shown = [...shown].sort((a, b) => {
+              const sa = selSet.has(a.id) ? 1 : 0;
+              const sb = selSet.has(b.id) ? 1 : 0;
+              if (sa !== sb) return sb - sa;
+              return calcOVR(b) - calcOVR(a);
+            });
+            const renderList = ntF === 'ALL' ? shown.slice(0, 120) : shown;
             return `
-              <div class="player-card-row ${isSel ? 'selected' : ''}" style="cursor:default">
-                <div class="row clickable" style="min-width:0;flex:1;gap:6px" data-action="open-player" data-id="${p.id}">
-                  ${renderPlayerPortrait(p, team, { size: 36, mode: isSel ? 'NATIONAL' : 'TEAM' })}
-                  ${renderPosPill(p.pos)}
-                  <div style="min-width:0">
-                    <div class="fw-700 row" style="gap:4px;flex-wrap:wrap">
-                      ${team ? renderTeamLogo(team, 14) : ''}
-                      <span class="link-name">${esc(p.name)}</span> <span class="fs-11 text-dim">${p.age}세</span>
-                      <span class="fs-11 text-gold num">OVR ${calcOVR(p)}</span>
-                      ${p.isOverseasKorean ? `<span class="tag blue">${p.isHeritage ? '한국계' : '해외파'}</span>` : ''}
-                      ${isWc ? '<span class="tag gold">WC</span>' : ''}
-                    </div>
-                    <div class="fs-11 text-sub">${getSeasonSummaryLine(p)}</div>
-                  </div>
-                </div>
-                <button class="btn ${isSel ? 'btn-green' : 'btn-secondary'} btn-xs" data-action="toggle-nt-player" data-id="${p.id}">${isSel ? '선발됨' : '선택'}</button>
+              <div class="chip-row" style="margin-bottom:8px">
+                ${filterChips.map((fc) => `<button class="chip ${ntF === fc.id ? 'active' : ''}" data-action="set-ui" data-key="ntCandFilter" data-val="${fc.id}">${fc.lbl}</button>`).join('')}
               </div>
+              ${renderList.map((p) => {
+                const isSel = selSet.has(p.id);
+                const isWc = t.maxAge && p.age > t.maxAge;
+                const team = p.teamId ? league.getTeam(p.teamId) : null;
+                return `
+                  <div class="player-card-row ${isSel ? 'selected' : ''}" style="cursor:default">
+                    <div class="row clickable" style="min-width:0;flex:1;gap:6px" data-action="open-player" data-id="${p.id}">
+                      ${renderPlayerPortrait(p, team, { size: 36, mode: isSel ? 'NATIONAL' : 'TEAM' })}
+                      ${renderPosPill(p.pos)}
+                      <div style="min-width:0">
+                        <div class="fw-700 row" style="gap:4px;flex-wrap:wrap">
+                          ${team ? renderTeamLogo(team, 14) : ''}
+                          <span class="link-name">${esc(p.name)}</span> <span class="fs-11 text-dim">${p.age}세</span>
+                          <span class="fs-11 text-gold num">OVR ${calcOVR(p)}</span>
+                          ${p.isOverseasKorean ? `<span class="tag blue">${p.isHeritage ? '한국계' : '해외파'}</span>` : ''}
+                          ${isWc ? '<span class="tag gold">WC</span>' : ''}
+                        </div>
+                        <div class="fs-11 text-sub">${getSeasonSummaryLine(p)}</div>
+                      </div>
+                    </div>
+                    <button class="btn ${isSel ? 'btn-green' : 'btn-secondary'} btn-xs" data-action="toggle-nt-player" data-id="${p.id}">${isSel ? '선발됨' : '선택'}</button>
+                  </div>
+                `;
+              }).join('') || '<div class="fs-12 text-dim" style="padding:10px;text-align:center">해당 조건의 소집 후보가 없습니다.</div>'}
             `;
-          }).join('')}
+          })()}
         </div>
       `;
     } else {

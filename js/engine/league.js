@@ -32,6 +32,7 @@ import { createManager, buildManagerDepthChart } from './manager.js';
 import { generateSchedule, simulateGame } from './simulator.js';
 import {
   createInitialOverseasKoreans,
+  backfillAllOverseasHistories,
   prepareNationalTeamPhase,
   advanceToNextNationalTournament,
   validateNationalRoster,
@@ -217,6 +218,9 @@ export class League {
       }
     }
 
+    // 기존 세이브에서 누락된 해외 국가대표·해외파 선수들의 과거 연도별 성적 자동 보충!
+    backfillAllOverseasHistories(this);
+
     // 아무 기록에도 남지 않은 은퇴 선수 데이터 정리 (한 번이라도 기록된 선수는 영구 보존)
     this.pruneUnrecordedRetiredArchive();
 
@@ -227,6 +231,9 @@ export class League {
         if (this.startYear && (!p.draftYear || p.draftYear < this.startYear)) {
           p.draftYear = this.startYear;
         }
+      }
+      for (const pt of p.pitches || []) {
+        if (pt && (pt.id === 'EEPHUS' || String(pt.name || '').includes('아리랑볼'))) pt.name = '이퓨스';
       }
       if (!p.potentialTier) p.potentialTier = rollPotentialTier(this.rng);
       if (!p.peakPotentialTier) p.peakPotentialTier = p.potentialTier;
@@ -2223,45 +2230,57 @@ export class League {
     const qBats = playedBats.filter((p) => p.stats.pa >= minPA);
     const qPits = playedPits.filter((p) => p.stats.outs >= minOuts);
 
-    const card = (label, p, mainVal, subVal) => p ? ({
-      label, id: p.id, name: p.name, pos: p.pos, age: p.age,
+    const toRunner = (p, valStr) => ({
+      id: p.id, name: p.name, pos: p.pos,
+      isForeign: !!p.isForeign, isAsiaQuarter: !!p.isAsiaQuarter,
       teamId: p.teamId, teamShort: this.getTeam(p.teamId)?.short || '',
-      mainVal, subVal
-    }) : ({ label, id: null, name: '-', pos: '', age: 0, teamId: null, teamShort: '', mainVal: '-', subVal: '' });
+      val: valStr
+    });
+    const card = (label, list, fmtMain, fmtRunner, subFn) => {
+      const p = list[0] || null;
+      if (!p) return { label, id: null, name: '-', pos: '', age: 0, teamId: null, teamShort: '', mainVal: '-', subVal: '', runnersUp: [] };
+      return {
+        label, id: p.id, name: p.name, pos: p.pos, age: p.age,
+        teamId: p.teamId, teamShort: this.getTeam(p.teamId)?.short || '',
+        mainVal: fmtMain(p),
+        subVal: subFn(p),
+        runnersUp: list.slice(1, 5).map((r) => toRunner(r, fmtRunner(r)))
+      };
+    };
 
-    const topBy = (arr, fn) => [...arr].sort((a, b) => fn(b) - fn(a))[0] || null;
-    const topByPositive = (arr, fn) => [...arr].filter((p) => fn(p) > 0).sort((a, b) => fn(b) - fn(a))[0] || null;
+    const top5By = (arr, fn) => [...arr].sort((a, b) => fn(b) - fn(a)).slice(0, 5);
+    const top5Pos = (arr, fn) => [...arr].filter((p) => fn(p) > 0).sort((a, b) => fn(b) - fn(a)).slice(0, 5);
 
     const avgPool = qBats.length ? qBats : playedBats.filter((p) => (p.stats.ab || 0) > 0);
-    const avgP = avgPool.length ? topBy(avgPool, (p) => calcBattingMetrics(p.stats, p).avg) : null;
-    const hP = topByPositive(playedBats, (p) => p.stats.h || 0);
-    const hrP = topByPositive(playedBats, (p) => p.stats.hr || 0);
-    const rbiP = topByPositive(playedBats, (p) => p.stats.rbi || 0);
-    const rP = topByPositive(playedBats, (p) => p.stats.r || 0);
-    const sbP = topByPositive(playedBats, (p) => p.stats.sb || 0);
-    const wP = topByPositive(playedPits, (p) => p.stats.w || 0);
-    const eraP = [...(qPits.length ? qPits : playedPits)].filter((p) => p.stats.outs > 0).sort((a, b) => calcPitchingMetrics(a.stats, a).era - calcPitchingMetrics(b.stats, b).era)[0] || null;
-    const soP = topByPositive(playedPits, (p) => p.stats.pso || 0);
-    const svP = topByPositive(playedPits, (p) => p.stats.sv || 0);
-    const hldP = topByPositive(playedPits, (p) => p.stats.hld || 0);
-    const warP = playedAll.length ? topBy(playedAll, (p) => p.stats.war || 0) : null;
+    const avgTop = top5By(avgPool, (p) => calcBattingMetrics(p.stats, p).avg);
+    const hTop = top5Pos(playedBats, (p) => p.stats.h || 0);
+    const hrTop = top5Pos(playedBats, (p) => p.stats.hr || 0);
+    const rbiTop = top5Pos(playedBats, (p) => p.stats.rbi || 0);
+    const rTop = top5Pos(playedBats, (p) => p.stats.r || 0);
+    const sbTop = top5Pos(playedBats, (p) => p.stats.sb || 0);
+    const wTop = top5Pos(playedPits, (p) => p.stats.w || 0);
+    const eraTop = [...(qPits.length ? qPits : playedPits)].filter((p) => p.stats.outs > 0).sort((a, b) => calcPitchingMetrics(a.stats, a).era - calcPitchingMetrics(b.stats, b).era).slice(0, 5);
+    const soTop = top5Pos(playedPits, (p) => p.stats.pso || 0);
+    const svTop = top5Pos(playedPits, (p) => p.stats.sv || 0);
+    const hldTop = top5Pos(playedPits, (p) => p.stats.hld || 0);
+    const warTop = playedAll.length ? top5By(playedAll, (p) => p.stats.war || 0) : [];
 
     const batLine = (p) => p ? `${calcBattingMetrics(p.stats, p).avg.toFixed(3)} · ${p.stats.hr}HR` : '';
     const pitLine = (p) => p ? `${p.stats.w}승${p.stats.l}패 · ${calcPitchingMetrics(p.stats, p).era.toFixed(2)}` : '';
 
     return [
-      card('타율 1위', avgP, avgP ? calcBattingMetrics(avgP.stats, avgP).avg.toFixed(3) : '-', avgP ? `${avgP.stats.h}안타 ${avgP.stats.hr}HR` : ''),
-      card('최다안타', hP, hP ? `${hP.stats.h}안타` : '-', batLine(hP)),
-      card('홈런 1위', hrP, hrP ? `${hrP.stats.hr}홈런` : '-', batLine(hrP)),
-      card('타점 1위', rbiP, rbiP ? `${rbiP.stats.rbi}타점` : '-', batLine(rbiP)),
-      card('득점 1위', rP, rP ? `${rP.stats.r}득점` : '-', batLine(rP)),
-      card('도루 1위', sbP, sbP ? `${sbP.stats.sb}도루` : '-', batLine(sbP)),
-      card('다승 1위', wP, wP ? `${wP.stats.w}승` : '-', pitLine(wP)),
-      card('평균자책', eraP, eraP ? calcPitchingMetrics(eraP.stats, eraP).era.toFixed(2) : '-', pitLine(eraP)),
-      card('탈삼진', soP, soP ? `${soP.stats.pso}K` : '-', pitLine(soP)),
-      card('세이브', svP, svP ? `${svP.stats.sv}세이브` : '-', pitLine(svP)),
-      card('홀드', hldP, hldP ? `${hldP.stats.hld}홀드` : '-', pitLine(hldP)),
-      card('최고 WAR', warP, warP ? `WAR ${(warP.stats.war || 0).toFixed(1)}` : '-', warP ? (isPitcher(warP.pos) ? pitLine(warP) : batLine(warP)) : '')
+      card('타율 1위', avgTop, (p) => calcBattingMetrics(p.stats, p).avg.toFixed(3), (p) => calcBattingMetrics(p.stats, p).avg.toFixed(3), (p) => `${p.stats.h}안타 ${p.stats.hr}HR`),
+      card('최다안타', hTop, (p) => `${p.stats.h}안타`, (p) => `${p.stats.h}`, batLine),
+      card('홈런 1위', hrTop, (p) => `${p.stats.hr}홈런`, (p) => `${p.stats.hr}`, batLine),
+      card('타점 1위', rbiTop, (p) => `${p.stats.rbi}타점`, (p) => `${p.stats.rbi}`, batLine),
+      card('득점 1위', rTop, (p) => `${p.stats.r}득점`, (p) => `${p.stats.r}`, batLine),
+      card('도루 1위', sbTop, (p) => `${p.stats.sb}도루`, (p) => `${p.stats.sb}`, batLine),
+      card('다승 1위', wTop, (p) => `${p.stats.w}승`, (p) => `${p.stats.w}승`, pitLine),
+      card('평균자책', eraTop, (p) => calcPitchingMetrics(p.stats, p).era.toFixed(2), (p) => calcPitchingMetrics(p.stats, p).era.toFixed(2), pitLine),
+      card('탈삼진', soTop, (p) => `${p.stats.pso}K`, (p) => `${p.stats.pso}K`, pitLine),
+      card('세이브', svTop, (p) => `${p.stats.sv}세이브`, (p) => `${p.stats.sv}세`, pitLine),
+      card('홀드', hldTop, (p) => `${p.stats.hld}홀드`, (p) => `${p.stats.hld}홀`, pitLine),
+      card('최고 WAR', warTop, (p) => `WAR ${(p.stats.war || 0).toFixed(1)}`, (p) => `${(p.stats.war || 0).toFixed(1)}`, (p) => (isPitcher(p.pos) ? pitLine(p) : batLine(p)))
     ];
   }
 
@@ -2319,44 +2338,60 @@ export class League {
       }
     }
     let leaderCards = hist.leaderCards || [];
-    const hasLegacyMvp = leaderCards.some((c) => c.label === 'MVP' || c.label === '신인왕');
-    if (hasLegacyMvp) {
+    const needRebuildRunners = leaderCards.some((c) => c.label === 'MVP' || c.label === '신인왕' || !Array.isArray(c.runnersUp));
+    if (needRebuildRunners) {
       const byLbl = new Map(leaderCards.map((c) => [c.label, c]));
+      const yrRowsBat = [];
+      const yrRowsPit = [];
       const seenIds = new Set();
-      let topR = null;
-      let topHld = null;
       for (const pool of [this.players || [], this.careerArchive || [], this.hof || []]) {
         for (const p of pool) {
           if (!p?.id || seenIds.has(p.id)) continue;
           seenIds.add(p.id);
           const row = (p.history || []).find((h) => h.year === hist.year && !h.isOverseas);
           if (!row) continue;
-          if (!isPitcher(p.pos) && (row.r || 0) > (topR?.row?.r || 0)) topR = { p, row };
-          if (isPitcher(p.pos) && (row.hld || 0) > (topHld?.row?.hld || 0)) topHld = { p, row };
+          const item = { p, row, teamId: row.teamId || p.teamId || null, teamShort: row.teamShort || this.getTeam(row.teamId)?.short || '' };
+          if (isPitcher(p.pos)) yrRowsPit.push(item);
+          else yrRowsBat.push(item);
         }
       }
-      const mkCard = (label, hit, mainVal, subVal) => hit ? ({
-        label, id: hit.p.id, name: hit.p.name, pos: hit.p.pos, age: hit.row.age || hit.p.age || 26,
-        teamId: hit.row.teamId || hit.p.teamId || null,
-        teamShort: hit.row.teamShort || this.getTeam(hit.row.teamId)?.short || '',
-        mainVal, subVal
-      }) : ({ label, id: null, name: '-', pos: '', age: 0, teamId: null, teamShort: '', mainVal: '-', subVal: '' });
-      const rCard = byLbl.get('득점 1위') || mkCard('득점 1위', topR, topR ? `${topR.row.r}득점` : '-', topR ? `${Number(topR.row.avg || 0).toFixed(3)} · ${topR.row.hr || 0}HR` : '');
-      const hldCard = byLbl.get('홀드') || mkCard('홀드', topHld, topHld ? `${topHld.row.hld}홀드` : '-', topHld ? `${topHld.row.w || 0}승${topHld.row.l || 0}패 · ${Number(topHld.row.era || 0).toFixed(2)}` : '');
-      const emptyCard = (label) => ({ label, id: null, name: '-', pos: '', age: 0, teamId: null, teamShort: '', mainVal: '-', subVal: '' });
+      const yrRowsAll = [...yrRowsBat, ...yrRowsPit];
+      const regPA = Math.floor((this.seasonGames || 144) * 3.1);
+      const regOuts = (this.seasonGames || 144) * 3;
+      const qBatRows = yrRowsBat.filter((x) => (x.row.pa || 0) >= regPA);
+      const qPitRows = yrRowsPit.filter((x) => (x.row.outs || 0) >= regOuts);
+      const mkBackfill = (label, arr, sortFn, fmtMain, fmtRun, subFn) => {
+        const sorted = [...arr].sort(sortFn).slice(0, 5);
+        const existing = byLbl.get(label);
+        if (sorted.length === 0) {
+          return existing ? { ...existing, runnersUp: existing.runnersUp || [] } : { label, id: null, name: '-', pos: '', age: 0, teamId: null, teamShort: '', mainVal: '-', subVal: '', runnersUp: [] };
+        }
+        const top = sorted[0];
+        const base = (existing && existing.id) ? existing : {
+          label, id: top.p.id, name: top.p.name, pos: top.p.pos, age: top.row.age || top.p.age || 26,
+          teamId: top.teamId, teamShort: top.teamShort, mainVal: fmtMain(top), subVal: subFn(top)
+        };
+        const runners = sorted.filter((x) => x.p.id !== base.id).slice(0, 4).map((x) => ({
+          id: x.p.id, name: x.p.name, pos: x.p.pos, isForeign: !!x.p.isForeign, isAsiaQuarter: !!x.p.isAsiaQuarter,
+          teamId: x.teamId, teamShort: x.teamShort, val: fmtRun(x)
+        }));
+        return { ...base, runnersUp: Array.isArray(existing?.runnersUp) && existing.runnersUp.length ? existing.runnersUp : runners };
+      };
+      const bSub = (x) => `${Number(x.row.avg || 0).toFixed(3)} · ${x.row.hr || 0}HR`;
+      const pSub = (x) => `${x.row.w || 0}승${x.row.l || 0}패 · ${Number(x.row.era || 0).toFixed(2)}`;
       leaderCards = [
-        byLbl.get('타율 1위') || emptyCard('타율 1위'),
-        byLbl.get('최다안타') || emptyCard('최다안타'),
-        byLbl.get('홈런 1위') || emptyCard('홈런 1위'),
-        byLbl.get('타점 1위') || emptyCard('타점 1위'),
-        rCard,
-        byLbl.get('도루 1위') || emptyCard('도루 1위'),
-        byLbl.get('다승 1위') || emptyCard('다승 1위'),
-        byLbl.get('평균자책') || emptyCard('평균자책'),
-        byLbl.get('탈삼진') || emptyCard('탈삼진'),
-        byLbl.get('세이브') || emptyCard('세이브'),
-        hldCard,
-        byLbl.get('최고 WAR') || emptyCard('최고 WAR')
+        mkBackfill('타율 1위', qBatRows.length ? qBatRows : yrRowsBat.filter((x) => (x.row.ab || 0) > 0), (a, b) => (b.row.avg || 0) - (a.row.avg || 0), (x) => Number(x.row.avg || 0).toFixed(3), (x) => Number(x.row.avg || 0).toFixed(3), (x) => `${x.row.h || 0}안타 ${x.row.hr || 0}HR`),
+        mkBackfill('최다안타', yrRowsBat.filter((x) => (x.row.h || 0) > 0), (a, b) => (b.row.h || 0) - (a.row.h || 0), (x) => `${x.row.h}안타`, (x) => `${x.row.h}`, bSub),
+        mkBackfill('홈런 1위', yrRowsBat.filter((x) => (x.row.hr || 0) > 0), (a, b) => (b.row.hr || 0) - (a.row.hr || 0), (x) => `${x.row.hr}홈런`, (x) => `${x.row.hr}`, bSub),
+        mkBackfill('타점 1위', yrRowsBat.filter((x) => (x.row.rbi || 0) > 0), (a, b) => (b.row.rbi || 0) - (a.row.rbi || 0), (x) => `${x.row.rbi}타점`, (x) => `${x.row.rbi}`, bSub),
+        mkBackfill('득점 1위', yrRowsBat.filter((x) => (x.row.r || 0) > 0), (a, b) => (b.row.r || 0) - (a.row.r || 0), (x) => `${x.row.r}득점`, (x) => `${x.row.r}`, bSub),
+        mkBackfill('도루 1위', yrRowsBat.filter((x) => (x.row.sb || 0) > 0), (a, b) => (b.row.sb || 0) - (a.row.sb || 0), (x) => `${x.row.sb}도루`, (x) => `${x.row.sb}`, bSub),
+        mkBackfill('다승 1위', yrRowsPit.filter((x) => (x.row.w || 0) > 0), (a, b) => (b.row.w || 0) - (a.row.w || 0), (x) => `${x.row.w}승`, (x) => `${x.row.w}승`, pSub),
+        mkBackfill('평균자책', (qPitRows.length ? qPitRows : yrRowsPit).filter((x) => (x.row.outs || 0) > 0), (a, b) => (a.row.era ?? 99) - (b.row.era ?? 99), (x) => Number(x.row.era || 0).toFixed(2), (x) => Number(x.row.era || 0).toFixed(2), pSub),
+        mkBackfill('탈삼진', yrRowsPit.filter((x) => (x.row.pso || 0) > 0), (a, b) => (b.row.pso || 0) - (a.row.pso || 0), (x) => `${x.row.pso}K`, (x) => `${x.row.pso}K`, pSub),
+        mkBackfill('세이브', yrRowsPit.filter((x) => (x.row.sv || 0) > 0), (a, b) => (b.row.sv || 0) - (a.row.sv || 0), (x) => `${x.row.sv}세이브`, (x) => `${x.row.sv}세`, pSub),
+        mkBackfill('홀드', yrRowsPit.filter((x) => (x.row.hld || 0) > 0), (a, b) => (b.row.hld || 0) - (a.row.hld || 0), (x) => `${x.row.hld}홀드`, (x) => `${x.row.hld}홀`, pSub),
+        mkBackfill('최고 WAR', yrRowsAll, (a, b) => (b.row.war || 0) - (a.row.war || 0), (x) => `WAR ${Number(x.row.war || 0).toFixed(1)}`, (x) => `${Number(x.row.war || 0).toFixed(1)}`, (x) => (isPitcher(x.p.pos) ? pSub(x) : bSub(x)))
       ];
     }
     return {
@@ -3278,8 +3313,14 @@ export class League {
   getTradeDeadlineDay() { return getTradeDeadlineDay(this); }
   isUserInCurrentPostseasonSeries() {
     const ps = this.postseasonState;
-    if (!ps || ps.stage === 'DONE' || !ps.series) return false;
-    return ps.series.highId === this.userTeamId || ps.series.lowId === this.userTeamId;
+    if (!ps || ps.stage === 'DONE') return false;
+    const ser = ps.stage === 'WC' ? ps.wc
+      : ps.stage === 'SEMI' ? ps.semi
+      : ps.stage === 'PO' ? ps.po
+      : ps.stage === 'KS' ? ps.ks
+      : (ps.series || null);
+    if (!ser) return false;
+    return ser.highId === this.userTeamId || ser.lowId === this.userTeamId;
   }
   resolveClubOption(playerId, exercise) {
     const list = this.offseason?.pendingClubOptions || [];
@@ -3358,7 +3399,7 @@ export class League {
       const lR = lgRank.get(p.id) || 150;
       const nextAge = p.age + 1;
       const nextFaCount = (p.faCount || 0) + 1;
-      const gradeRes = computeKBOFAGrade(tR, lR, nextAge, nextFaCount);
+      const gradeRes = computeKBOFAGrade(tR, lR, nextAge, nextFaCount, p.prevFaGrade || p.faGrade || null);
 
       list.push({
         player: p,
@@ -3638,7 +3679,10 @@ export class League {
         add(pa?.selected?.id);
         add(pa?.id);
       }
-      for (const lc of h?.leaderCards || []) add(lc?.id);
+      for (const lc of h?.leaderCards || []) {
+        add(lc?.id);
+        for (const r of lc?.runnersUp || []) add(r?.id);
+      }
       if (h?.teamLineups && typeof h.teamLineups === 'object') {
         for (const tl of Object.values(h.teamLineups)) {
           for (const b of tl?.batters || []) add(b?.id);
@@ -3931,15 +3975,75 @@ export class League {
       return rows.slice(0, 100);
     }
 
-    // Career Top 100 (active + retired careerArchive, ALL batting & pitching columns!)
+    // Career Top 100 (active live stats merged + retired careerArchive, ALL batting & pitching columns!)
+    const includeLive = !this.offseason?.archivedDone;
+    const mergeLiveCareer = (base, live) => {
+      if (!live) return base;
+      const b = base || {};
+      return {
+        g: (b.g || 0) + (live.g || 0),
+        pa: (b.pa || 0) + (live.pa || 0),
+        ab: (b.ab || 0) + (live.ab || 0),
+        h: (b.h || 0) + (live.h || 0),
+        d2: (b.d2 || 0) + (live.d2 || 0),
+        d3: (b.d3 || 0) + (live.d3 || 0),
+        hr: (b.hr || 0) + (live.hr || 0),
+        rbi: (b.rbi || 0) + (live.rbi || 0),
+        r: (b.r || 0) + (live.r || 0),
+        sb: (b.sb || 0) + (live.sb || 0),
+        cs: (b.cs || 0) + (live.cs || 0),
+        bb: (b.bb || 0) + (live.bb || 0),
+        hbp: (b.hbp || 0) + (live.hbp || 0),
+        sf: (b.sf || 0) + (live.sf || 0),
+        so: (b.so || 0) + (live.so || 0),
+        po: (b.po || 0) + (live.po || 0),
+        ast: (b.ast || 0) + (live.ast || 0),
+        err: (b.err || 0) + (live.err || 0),
+        pg: (b.pg || 0) + (live.pg || 0),
+        gs: (b.gs || 0) + (live.gs || 0),
+        outs: (b.outs || 0) + (live.outs || 0),
+        w: (b.w || 0) + (live.w || 0),
+        l: (b.l || 0) + (live.l || 0),
+        sv: (b.sv || 0) + (live.sv || 0),
+        hld: (b.hld || 0) + (live.hld || 0),
+        er: (b.er || 0) + (live.er || 0),
+        ra: (b.ra || 0) + (live.ra || 0),
+        ph: (b.ph || 0) + (live.ph || 0),
+        phr: (b.phr || 0) + (live.phr || 0),
+        pbb: (b.pbb || 0) + (live.pbb || 0),
+        phbp: (b.phbp || 0) + (live.phbp || 0),
+        pso: (b.pso || 0) + (live.pso || 0),
+        qs: (b.qs || 0) + (live.qs || 0),
+        qsp: (b.qsp || 0) + (live.qsp || 0),
+        cg: (b.cg || 0) + (live.cg || 0),
+        sho: (b.sho || 0) + (live.sho || 0),
+        wp: (b.wp || 0) + (live.wp || 0),
+        ir: (b.ir || 0) + (live.ir || 0),
+        irs: (b.irs || 0) + (live.irs || 0),
+        bWar: (b.bWar || 0) + (live.bWar || 0),
+        dWar: (b.dWar || 0) + (live.dWar || 0),
+        war: (b.war || 0) + (live.war || 0)
+      };
+    };
+
     const allCareerObjs = [
-      ...this.players.map((p) => ({
-        id: p.id, name: p.name, pos: p.pos,
-        teamsPlayed: p.teamsPlayed?.length ? p.teamsPlayed : (p.teamId ? [p.teamId] : []),
-        career: p.career,
-        teamCareers: p.teamCareers || {},
-        history: p.history || []
-      })),
+      ...this.players.map((p) => {
+        const hasLiveStats = includeLive && p.stats && ((p.stats.g || 0) > 0 || (p.stats.pa || 0) > 0 || (p.stats.pg || 0) > 0 || (p.stats.outs || 0) > 0);
+        const liveTeamId = p.teamId || p.stats?.teamId || null;
+        const baseTeams = p.teamsPlayed?.length ? [...p.teamsPlayed] : [];
+        if (liveTeamId && !baseTeams.includes(liveTeamId)) baseTeams.push(liveTeamId);
+        const mergedTeamCareers = { ...(p.teamCareers || {}) };
+        if (hasLiveStats && liveTeamId) {
+          mergedTeamCareers[liveTeamId] = mergeLiveCareer(mergedTeamCareers[liveTeamId], p.stats);
+        }
+        return {
+          id: p.id, name: p.name, pos: p.pos,
+          teamsPlayed: baseTeams,
+          career: hasLiveStats ? mergeLiveCareer(p.career, p.stats) : p.career,
+          teamCareers: mergedTeamCareers,
+          history: p.history || []
+        };
+      }),
       ...(this.careerArchive || [])
     ].filter((x) => isPitcher(x.pos) === wantPitcher);
 

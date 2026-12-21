@@ -125,7 +125,7 @@ export const PITCH_CATALOG = [
   { id: 'FORKBALL', name: '포크볼', category: 'OFF', rarity: 2, veloMod: -13, rpmMod: -780 },
   { id: 'KNUCKLEBALL', name: '너클볼', category: 'OFF', rarity: 5, veloMod: -36, rpmMod: -1600 },
   { id: 'SCREWBALL', name: '스크류볼', category: 'OFF', rarity: 5, veloMod: -18, rpmMod: 140 },
-  { id: 'EEPHUS', name: '아리랑볼(이퓨스)', category: 'OFF', rarity: 5, veloMod: -55, rpmMod: -950 },
+  { id: 'EEPHUS', name: '이퓨스', category: 'OFF', rarity: 5, veloMod: -55, rpmMod: -950 },
   { id: 'PALMBALL', name: '팜볼', category: 'OFF', rarity: 5, veloMod: -19, rpmMod: -820 }
 ];
 

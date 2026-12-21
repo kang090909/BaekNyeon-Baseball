@@ -11,7 +11,7 @@ import { renderLeagueView } from './views/leagueView.js';
 import { renderHistoryView, renderBingoSearchResultsHtml } from './views/historyView.js';
 import { renderPlayerModal } from './views/playerModal.js';
 
-const CACHE_VERSION = 'baeknyeon-baseball-v65';
+const CACHE_VERSION = 'baeknyeon-baseball-v67';
 
 const uiState = {
   tab: 'match',
@@ -70,6 +70,7 @@ const uiState = {
   leagueAwardPosTab: 'GG',
   allStarYear: null,
   allStarSide: 'DREAM',
+  ntCandFilter: 'ALL',
   bestMode: 'alltime',
   awardPosTab: 'GG',
   inMatchScreen: false,
@@ -139,7 +140,7 @@ if ('serviceWorker' in navigator) {
     window.location.reload();
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js?v=65').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=67').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   });
@@ -315,7 +316,7 @@ function startNextFastPostseasonGame(targetStage) {
     return;
   }
   const curStage = league.postseasonState?.stage;
-  if (!curStage || curStage === 'DONE' || curStage !== targetStage) {
+  if (!curStage || curStage === 'DONE' || curStage !== targetStage || league.isUserInCurrentPostseasonSeries()) {
     simRuntime.fastPostseasonSeries = false;
     simRuntime.psSeriesStage = null;
     saveAndRender();
@@ -1011,16 +1012,22 @@ function renderClubHistoryModal(league, teamId) {
   const totalW = rows.reduce((s, r) => s + (r.w || 0), 0);
   const totalL = rows.reduce((s, r) => s + (r.l || 0), 0);
   const totalPct = (totalW + totalL) > 0 ? (totalW / (totalW + totalL)).toFixed(3) : '.000';
+  const ksChampCount = Math.max(team.championships || 0, rows.filter((r) => r.ksChamp).length);
+  const regChampCount = rows.filter((r) => r.regChamp).length;
+  const retiredNumCount = (league.retiredNumbers || []).filter((r) => r.teamId === teamId).length;
+  const hofCount = (league.hof || []).filter((h) => h.primaryTeamId === teamId).length;
 
   return `
     <div class="modal-backdrop" data-action="close-club">
       <div class="modal-sheet full">
         <div class="modal-head">
-          <div class="row" style="gap:8px">
+          <div class="row" style="gap:8px;align-items:flex-start">
             ${renderTeamBadge(team)}
             <div>
               <strong style="font-size:15px">${esc(team.fullName)} 역대 기록</strong>
-              <div class="fs-11 text-sub">${esc(team.ballpark)} · 통산 ${totalW}승 ${totalL}패 (${totalPct}) · 한국시리즈 우승 ${team.championships || 0}회</div>
+              <div class="fs-11 text-sub">${esc(team.ballpark)} · 통산 ${totalW}승 ${totalL}패 (${totalPct})</div>
+              <div class="fs-11 text-sub">한국시리즈 우승 <b class="text-gold">${ksChampCount}회</b> · 정규시즌 우승 <b class="text-blue">${regChampCount}회</b></div>
+              <div class="fs-11 text-sub">영구결번 <b class="text-gold">${retiredNumCount}명</b> · 명예의 전당 <b class="text-gold">${hofCount}명</b></div>
             </div>
           </div>
           <button class="close-btn" data-action="close-club">✕</button>

@@ -41,8 +41,20 @@ export function buildAwardNominees(league) {
   const topTeams = new Set(standings.slice(0, 3).map((t) => t.id));
   const awardStyle = league.awardStyle || 'KBO';
 
-  const qualifiedBatters = active.filter((p) => !isPitcher(p.pos) && p.stats.pa >= Math.round((league.seasonGames || 144) * 2.7));
-  const qualifiedPitchers = active.filter((p) => isPitcher(p.pos) && p.stats.outs >= Math.round((league.seasonGames || 144) * 2.6));
+  const seasonGames = league.seasonGames || 144;
+  const regBatPA = Math.floor(seasonGames * 3.1); // 정규 규정타석 (144G = 446타석)
+  const regSpOuts = seasonGames * 3;              // 정규 규정이닝 (144G = 144이닝 = 432아웃)
+  const regRpOuts = Math.round(55 * (seasonGames / 144)) * 3; // 불펜 기준 55이닝 (50~60이닝)
+  const isAwardQualified = (p) => {
+    if (!p?.stats) return false;
+    if (!isPitcher(p.pos)) return (p.stats.pa || 0) >= regBatPA;
+    if (p.pos === 'RP' || ((p.stats.gs || 0) <= 5 && (p.stats.pg || 0) >= 25)) return (p.stats.outs || 0) >= regRpOuts;
+    return (p.stats.outs || 0) >= regSpOuts;
+  };
+  const qualifiedBatters = active.filter((p) => !isPitcher(p.pos) && p.stats.pa >= regBatPA);
+  const qualifiedPitchers = active.filter((p) => isPitcher(p.pos) && p.stats.outs >= regSpOuts);
+  const qualifiedAwardBatters = qualifiedBatters;
+  const qualifiedAwardPitchers = active.filter((p) => isPitcher(p.pos) && isAwardQualified(p));
   const allBatters = active.filter((p) => !isPitcher(p.pos) && p.stats.pa >= 80);
   const allPitchers = active.filter((p) => isPitcher(p.pos) && p.stats.outs >= 50);
   const relievers = allPitchers.filter((p) => p.pos === 'RP' || (p.stats.gs <= 5 && p.stats.pg >= 25));
@@ -61,9 +73,15 @@ export function buildAwardNominees(league) {
     .slice(0, 5)
     .map((p) => toCard(p, `WAR ${(p.stats.war || 0).toFixed(2)}`));
 
-  // ROY top 5 (#5 외국인/아시아쿼터 & 창단 멤버 완전 제외! 국내 신인만)
-  const royPool = active.filter((p) => !p.isForeign && !p.isAsiaQuarter && !p.isInauguralMember && (p.isTrueRookie || (p.draftYear && p.draftYear >= league.year - 1)) && p.serviceYears <= 1 && (p.stats.pa >= 40 || p.stats.outs >= 30));
-  const royFallback = royPool.length ? royPool : active.filter((p) => !p.isForeign && !p.isAsiaQuarter && !p.isInauguralMember && p.serviceYears <= 1);
+  // ROY top 5 (KBO 공식 규정: 국내 비창단 신인 + 직전 시즌까지 1군 누적 투수 30이닝(90아웃) 이하 / 타자 60타석 이하!)
+  const isRoyEligible = (p) => {
+    if (!p || p.isForeign || p.isAsiaQuarter || p.isInauguralMember) return false;
+    return isPitcher(p.pos)
+      ? ((p.career?.outs || 0) <= 90)
+      : ((p.career?.pa || 0) <= 60);
+  };
+  const royPool = active.filter((p) => isRoyEligible(p) && (p.stats.pa >= 40 || p.stats.outs >= 30));
+  const royFallback = royPool.length ? royPool : active.filter((p) => isRoyEligible(p) && (p.stats.pa > 0 || p.stats.outs > 0));
   const royCands = royFallback
     .sort((a, b) => (b.stats.war || 0) - (a.stats.war || 0))
     .slice(0, 5)
@@ -108,16 +126,18 @@ export function buildAwardNominees(league) {
     };
   });
 
-  // Love Golden Glove (사랑의 골든글러브: high loyalty/workEthic/service veteran)
-  const loveCands = active
-    .filter((p) => !p.isForeign && !p.isAsiaQuarter && p.age >= 26)
+  // Love Golden Glove (사랑의 골든글러브: 규정타석/규정이닝/불펜55이닝 충족 국내 선수)
+  const loveQualPool = active.filter((p) => !p.isForeign && !p.isAsiaQuarter && p.age >= 26 && isAwardQualified(p));
+  const loveBasePool = loveQualPool.length >= 5 ? loveQualPool : active.filter((p) => !p.isForeign && !p.isAsiaQuarter && p.age >= 26);
+  const loveCands = loveBasePool
     .sort((a, b) => (b.loyalty + b.workEthic + (b.affection || 60)) - (a.loyalty + a.workEthic + (a.affection || 60)))
     .slice(0, 5)
     .map((p) => toCard(p, `사회공헌/품격`));
 
-  // Fair Play Award (페어플레이상: high workEthic/mental, low errors/hbp)
-  const fairCands = active
-    .filter((p) => p.stats.g >= 60 || p.stats.pg >= 20)
+  // Fair Play Award (페어플레이상: 규정타석/규정이닝/불펜55이닝 충족)
+  const fairQualPool = active.filter((p) => isAwardQualified(p));
+  const fairBasePool = fairQualPool.length >= 5 ? fairQualPool : active.filter((p) => p.stats.g >= 60 || p.stats.pg >= 20);
+  const fairCands = fairBasePool
     .sort((a, b) => ((b.ratings.mental + b.workEthic - (b.stats.err || 0) * 3 - (b.stats.phbp || 0) * 3) * domPref(b)) - ((a.ratings.mental + a.workEthic - (a.stats.err || 0) * 3 - (a.stats.phbp || 0) * 3) * domPref(a)))
     .slice(0, 5)
     .map((p) => toCard(p, `클린 플레이`));
@@ -139,7 +159,8 @@ export function buildAwardNominees(league) {
     .slice(0, 5)
     .map((p) => toCard(p, `${p.stats.sv}세 ${p.stats.hld}홀 · ERA ${calcPitchingMetrics(p.stats, p).era.toFixed(2)}`));
 
-  const platCands = [...allBatters]
+  const platPool = qualifiedAwardBatters.length >= 5 ? qualifiedAwardBatters : allBatters;
+  const platCands = [...platPool]
     .sort((a, b) => ((b.stats.dWar || 0) * domPref(b)) - ((a.stats.dWar || 0) * domPref(a)))
     .slice(0, 5)
     .map((p) => toCard(p, `수비율 ${calcBattingMetrics(p.stats, p).fpct.toFixed(3)} · 보살 ${p.stats.ast || 0} · dWAR ${(p.stats.dWar || 0).toFixed(2)}`));
@@ -189,16 +210,22 @@ export function buildAwardNominees(league) {
       }
     }
 
-    // KBO 수비상: 외야수 좌익수·중견수·우익수 분리 선정!
-    pushPosAward('def_P', 'P', 'DEF', '투수 수비상', [...allPitchers].sort((a, b) => dWarPref(b) - dWarPref(a)), (p) => `dWAR ${(p.stats.dWar || 0).toFixed(2)}`);
+    // KBO 수비상: 규정타석/규정이닝/불펜55이닝 충족 유력 후보 + 외야수 좌/중/우 분리 선정!
+    const defPitPool = qualifiedAwardPitchers.length ? qualifiedAwardPitchers : allPitchers;
+    pushPosAward('def_P', 'P', 'DEF', '투수 수비상', [...defPitPool].sort((a, b) => dWarPref(b) - dWarPref(a)), (p) => `dWAR ${(p.stats.dWar || 0).toFixed(2)}`);
     for (const pos of POSITIONS.BATTERS) {
-      pushPosAward(`def_${pos}`, pos, 'DEF', `${POS_AWARD_NAME[pos]} 수비상`, allBatters.filter((p) => p.pos === pos).sort((a, b) => dWarPref(b) - dWarPref(a)), (p) => `dWAR ${(p.stats.dWar || 0).toFixed(2)}`);
+      const qPos = qualifiedAwardBatters.filter((p) => p.pos === pos);
+      const posPool = qPos.length ? qPos : allBatters.filter((p) => p.pos === pos);
+      pushPosAward(`def_${pos}`, pos, 'DEF', `${POS_AWARD_NAME[pos]} 수비상`, posPool.sort((a, b) => dWarPref(b) - dWarPref(a)), (p) => `dWAR ${(p.stats.dWar || 0).toFixed(2)}`);
     }
   } else {
-    // MLB 골드글러브: 외야수 좌익수·중견수·우익수 분리 선정!
-    pushPosAward('mlb_gg_P', 'P', 'GG', '투수 골드글러브', [...allPitchers].sort((a, b) => dWarPref(b) - dWarPref(a)), (p) => `dWAR ${(p.stats.dWar || 0).toFixed(2)}`);
+    // MLB 골드글러브: 규정타석/규정이닝/불펜55이닝 충족 유력 후보 + 외야수 좌/중/우 분리 선정!
+    const ggPitPool = qualifiedAwardPitchers.length ? qualifiedAwardPitchers : allPitchers;
+    pushPosAward('mlb_gg_P', 'P', 'GG', '투수 골드글러브', [...ggPitPool].sort((a, b) => dWarPref(b) - dWarPref(a)), (p) => `dWAR ${(p.stats.dWar || 0).toFixed(2)}`);
     for (const pos of POSITIONS.BATTERS) {
-      pushPosAward(`mlb_gg_${pos}`, pos, 'GG', `${POS_AWARD_NAME[pos]} 골드글러브`, allBatters.filter((p) => p.pos === pos).sort((a, b) => dWarPref(b) - dWarPref(a)), (p) => `dWAR ${(p.stats.dWar || 0).toFixed(2)}`);
+      const qPos = qualifiedAwardBatters.filter((p) => p.pos === pos);
+      const posPool = qPos.length ? qPos : allBatters.filter((p) => p.pos === pos);
+      pushPosAward(`mlb_gg_${pos}`, pos, 'GG', `${POS_AWARD_NAME[pos]} 골드글러브`, posPool.sort((a, b) => dWarPref(b) - dWarPref(a)), (p) => `dWAR ${(p.stats.dWar || 0).toFixed(2)}`);
     }
     // MLB 실버슬러거: 외야수 통합 3명 선정!
     for (const pos of ['C', '1B', '2B', '3B', 'SS']) {
@@ -1167,24 +1194,34 @@ export function getRecent3YrAvgSalary(player) {
   return Math.round(recent.reduce((s, v) => s + v, 0) / recent.length);
 }
 
-export function computeKBOFAGrade(teamRank, leagueRank, evalAge, evalFaCount) {
-  // 1) 만 35세 이상 신규 FA -> 무조건 C등급
-  if (evalFaCount === 1 && evalAge >= 35) {
-    return { grade: 'C', reason: `만 ${evalAge}세 신규 FA · C등급 규정` };
-  }
-  // 2) 3회차 이상 FA -> C등급
+export function computeKBOFAGrade(teamRank, leagueRank, evalAge, evalFaCount, prevFaGrade = null) {
+  // 1) 3회차 이상 FA -> 무조건 C등급
   if (evalFaCount >= 3) {
     return { grade: 'C', reason: `${evalFaCount}회차 FA · C등급` };
   }
-  // 3) #4 A등급 기준 소폭 완화: 최초 FA(만 34세 이하) + 구단 1~4위 AND 리그 전체 1~42위
-  if (evalFaCount === 1 && teamRank <= 4 && leagueRank <= 42) {
+  // 2) 2회차 재자격 FA: 직전 FA가 A/B등급이면 B등급, 직전 C등급이면 C등급 (A등급 해당 없음)
+  if (evalFaCount === 2) {
+    if (prevFaGrade === 'C') {
+      return { grade: 'C', reason: '재자격 FA · 직전 C등급' };
+    }
+    if (prevFaGrade === 'A' || prevFaGrade === 'B') {
+      return { grade: 'B', reason: `재자격 FA · 직전 ${prevFaGrade}등급` };
+    }
+    // 구 세이브(prevFaGrade 미기록) 폴백
+    if (teamRank <= 10 && leagueRank <= 60) {
+      return { grade: 'B', reason: `재자격 FA · 팀 ${teamRank}위 · 전체 ${leagueRank}위` };
+    }
+    return { grade: 'C', reason: `재자격 FA · 팀 ${teamRank}위 · 전체 ${leagueRank}위` };
+  }
+  // 3) 신규 FA(1회차): A등급 = 구단 내 1~3위 AND 리그 전체 1~30위 (두 조건 모두 충족)
+  if (teamRank <= 3 && leagueRank <= 30) {
     return { grade: 'A', reason: `3년평균연봉 팀 ${teamRank}위 · 전체 ${leagueRank}위` };
   }
-  // 4) #4 B등급 기준 소폭 완화: 구단 1~13위 AND 리그 전체 1~85위 (2회차 재자격 FA 상한 B)
-  if (teamRank <= 13 && leagueRank <= 85) {
-    return { grade: 'B', reason: `3년평균연봉 팀 ${teamRank}위 · 전체 ${leagueRank}위${evalFaCount >= 2 ? ' · 재자격' : ''}` };
+  // 4) 신규 FA(1회차): B등급 = 구단 내 1~10위 AND 리그 전체 1~60위 (A등급 미충족 시)
+  if (teamRank <= 10 && leagueRank <= 60) {
+    return { grade: 'B', reason: `3년평균연봉 팀 ${teamRank}위 · 전체 ${leagueRank}위` };
   }
-  // 5) C등급
+  // 5) C등급: 구단 내 11위 이하 OR 리그 전체 61위 이하
   return { grade: 'C', reason: `3년평균연봉 팀 ${teamRank}위 · 전체 ${leagueRank}위` };
 }
 
@@ -1306,7 +1343,7 @@ export function prepareRosterAndForeignPhase(league) {
       continue;
     }
 
-    const gradeRes = computeKBOFAGrade(teamRank, leagueRank, p.age, p.faCount + 1);
+    const gradeRes = computeKBOFAGrade(teamRank, leagueRank, p.age, p.faCount + 1, p.prevFaGrade || p.faGrade || null);
     const rpSalMult = p.pos === 'RP' ? 0.86 : 1.0;
     const estAskSal = Math.max(faMinFloor, Math.round(estimateFairSalary(p, { isFAMarket: true, benchmark: salBench }) * rpSalMult * league.rng.float(0.92, 1.12) / 1000) * 1000);
     const estAskYrs = p.pos === 'RP'
@@ -1324,6 +1361,8 @@ export function prepareRosterAndForeignPhase(league) {
         p.salary = Math.min(preSal, Math.max(faMinFloor, Math.floor(aiRoom / 1000) * 1000));
         p.contractYears = estAskYrs;
         p.faCount += 1;
+        p.prevFaGrade = gradeRes.grade;
+        p.faGrade = gradeRes.grade;
         p.lastFaYear = league.year;
         p.faSignedYear = league.year;
         p.affection = clamp((p.affection || 60) + 8, 0, 100);
@@ -1339,6 +1378,7 @@ export function prepareRosterAndForeignPhase(league) {
     p.teamId = null;
     p.faCount += 1;
     p.lastFaYear = league.year;
+    p.prevFaGrade = gradeRes.grade;
     p.faGrade = gradeRes.grade;
     p.faGradeReason = gradeRes.reason;
     p.askingSalary = estAskSal;

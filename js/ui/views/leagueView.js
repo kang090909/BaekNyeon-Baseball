@@ -185,10 +185,11 @@ export function renderLeagueView(league, uiState) {
           ${(snap.leaderCards || []).map((c) => {
             const pObj = c.id ? (league.getPlayer(c.id) || { id: c.id, name: c.name, age: c.age || 26 }) : null;
             const pTeam = c.teamId ? league.getTeam(c.teamId) : null;
+            const runners = Array.isArray(c.runnersUp) ? c.runnersUp.slice(0, 4) : [];
             return `
-              <div class="lb-leader-card" ${c.id ? `data-action="open-player" data-id="${c.id}"` : ''}>
+              <div class="lb-leader-card">
                 <div class="lb-leader-head">${esc(c.label)}</div>
-                <div class="lb-leader-body">
+                <div class="lb-leader-body ${c.id ? 'clickable' : ''}" ${c.id ? `data-action="open-player" data-id="${c.id}"` : ''}>
                   ${pObj ? renderPlayerPortrait(pObj, pTeam, { size: 36 }) : ''}
                   <div class="lb-leader-info">
                     <div class="lb-leader-name">${esc(fmtShortPlayerName(pObj || c))}</div>
@@ -196,6 +197,19 @@ export function renderLeagueView(league, uiState) {
                     <div class="lb-leader-sub">${esc(c.teamShort)} ${esc(c.subVal)}</div>
                   </div>
                 </div>
+                ${runners.length ? `
+                  <div class="lb-leader-runners">
+                    ${runners.map((r) => {
+                      const rObj = r.id ? (league.getPlayer(r.id) || r) : r;
+                      return `
+                        <div class="lb-runner-row ${r.id ? 'clickable' : ''}" ${r.id ? `data-action="open-player" data-id="${r.id}"` : ''}>
+                          <span class="lb-runner-name"><span class="text-dim">${esc(r.teamShort || '')}</span> ${esc(fmtShortPlayerName(rObj))}</span>
+                          <span class="lb-runner-val num">${esc(r.val || '')}</span>
+                        </div>
+                      `;
+                    }).join('')}
+                  </div>
+                ` : ''}
               </div>
             `;
           }).join('')}

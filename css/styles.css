@@ -1448,17 +1448,22 @@ select.chip option {
 
 .lb-leader-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
   width: 100%;
+}
+
+@media (min-width: 640px) {
+  .lb-leader-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 .lb-leader-card {
   background: #0d1523;
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 6px 5px;
-  cursor: pointer;
+  padding: 6px 6px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1468,6 +1473,45 @@ select.chip option {
 
 .lb-leader-card:hover {
   border-color: rgba(234, 185, 91, 0.45);
+}
+
+.lb-leader-runners {
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  padding-top: 3px;
+  margin-top: 1px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lb-runner-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 10px;
+  line-height: 1.25;
+  color: var(--text-sub);
+  padding: 1px 2px;
+  border-radius: 4px;
+}
+
+.lb-runner-row.clickable:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-main);
+}
+
+.lb-runner-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lb-runner-val {
+  flex-shrink: 0;
+  color: var(--text-main);
+  font-weight: 700;
 }
 
 .lb-leader-head {
