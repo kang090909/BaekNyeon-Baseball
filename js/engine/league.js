@@ -141,6 +141,11 @@ export class League {
       if (p.name === '토비 맥과이어') p.name = '리암 맥도널드';
     }
     if (this.foreignSignCooldownDays === undefined) this.foreignSignCooldownDays = 0;
+    if (this.asiaSignCooldownDays === undefined) this.asiaSignCooldownDays = 0;
+    if (this.phase === 'REGULAR' && (this.currentDay || 0) === 0) {
+      this.foreignSignCooldownDays = 0;
+      this.asiaSignCooldownDays = 0;
+    }
     if (!this.teamSeasonHistory) this.teamSeasonHistory = {};
     if (!this.seasonMilestonesAnnounced) this.seasonMilestonesAnnounced = {};
     if (!this.overseasKoreans) this.overseasKoreans = createInitialOverseasKoreans(this.rng, (p) => this.nextId(p), this.year);
@@ -402,6 +407,7 @@ export class League {
 
     league.foreignRefreshUsed = 0;
     league.foreignSignCooldownDays = 0;
+    league.asiaSignCooldownDays = 0;
     league.teamSeasonHistory = {};
     league.draftPickOwnership = {};
     league.overseasCareerLogicVersion = 3;
@@ -1152,6 +1158,7 @@ export class League {
     }
     this.foreignRefreshUsed = 0;
     this.foreignSignCooldownDays = 0;
+    this.asiaSignCooldownDays = 0;
     this.seasonMilestonesAnnounced = {};
     if (!this.foreignPool || this.foreignPool.length < 3) this.foreignPool = generateForeignScoutPool(this);
     if (!this.asiaQuarterPool || this.asiaQuarterPool.length < 3) this.asiaQuarterPool = generateAsiaQuarterPool(this);
@@ -1422,6 +1429,9 @@ export class League {
     }
     if ((this.foreignSignCooldownDays || 0) > 0) {
       this.foreignSignCooldownDays = Math.max(0, this.foreignSignCooldownDays - 1);
+    }
+    if ((this.asiaSignCooldownDays || 0) > 0) {
+      this.asiaSignCooldownDays = Math.max(0, this.asiaSignCooldownDays - 1);
     }
     // 40일마다 외국인/아시아쿼터 리스트 갱신 횟수 1회 충전 (최대 2/2)
     if (this.currentDay > 0 && this.currentDay % 40 === 0) {
@@ -3106,9 +3116,12 @@ export class League {
         p.prevKboTeamShort = releaseTeamShort;
       }
     }
-    if (this.phase === 'REGULAR' && p.isForeign) {
-      this.foreignSignCooldownDays = this.rng.int(7, 21); // 정규시즌 중 외국인 방출 시 1~3주 영입 불가!
+    if (this.phase === 'REGULAR' && (this.currentDay || 0) > 0 && p.isForeign) {
+      this.foreignSignCooldownDays = 14; // 정규시즌 개막 후 외국인 방출 시 14일간 영입 불가
       extra = ` (향후 ${this.foreignSignCooldownDays}일간 새 외국인 영입 불가)`;
+    } else if (this.phase === 'REGULAR' && (this.currentDay || 0) > 0 && p.isAsiaQuarter) {
+      this.asiaSignCooldownDays = 7; // 정규시즌 개막 후 아시아쿼터 방출 시 7일간 영입 불가
+      extra = ` (향후 ${this.asiaSignCooldownDays}일간 새 아시아쿼터 영입 불가)`;
     }
     this.addNews(`[방출] ${this.getTeam(this.userTeamId).short}, ${p.name}(${p.pos}) 방출.`, 'normal');
     return { ok: true, msg: `${p.name} 선수를 방출했습니다.${extra}` };
@@ -3171,6 +3184,9 @@ export class League {
   }
 
   signAsiaQuarterPlayer(playerId) {
+    if (this.phase === 'REGULAR' && (this.asiaSignCooldownDays || 0) > 0) {
+      return { ok: false, msg: `아시아 쿼터 방출 쿨다운 중입니다. (${this.asiaSignCooldownDays}일 후 영입 가능)` };
+    }
     const pool = this.asiaQuarterPool || [];
     const idx = pool.findIndex((p) => p.id === playerId);
     if (idx === -1) return { ok: false, msg: '영입 가능한 아시아 쿼터 선수가 아닙니다.' };

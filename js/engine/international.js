@@ -940,6 +940,44 @@ export function getTournamentRosterLimit(tournament) {
   return byId[tournament?.id] || 28;
 }
 
+const NT_FIELD_POSITIONS = ['C', '1B', '2B', '3B', 'SS', 'LF', 'CF', 'RF'];
+const NT_POS_KO = { C: '포수(C)', '1B': '1루수(1B)', '2B': '2루수(2B)', '3B': '3루수(3B)', SS: '유격수(SS)', LF: '좌익수(LF)', CF: '중견수(CF)', RF: '우익수(RF)' };
+
+function canPlayFieldPos(player, pos) {
+  return Boolean(player && (player.pos === pos || (player.secondaryPositions || []).includes(pos)));
+}
+
+function isCatcherCapable(player) {
+  return canPlayFieldPos(player, 'C');
+}
+
+// 이분 매칭(증가 경로)으로 야수 엔트리가 8개 수비 포지션 전원을 주·부포지션으로 동시 커버 가능한지 검사
+export function findUncoveredFieldPositions(batters) {
+  const list = (batters || []).filter((p) => p && !isPitcher(p.pos));
+  const matchPlayerToPos = new Map(); // playerIdx -> pos
+  const matchPosToPlayer = new Map(); // pos -> playerIdx
+
+  const tryAugment = (pos, visited) => {
+    for (let i = 0; i < list.length; i++) {
+      if (visited.has(i) || !canPlayFieldPos(list[i], pos)) continue;
+      visited.add(i);
+      const prevPos = matchPlayerToPos.get(i);
+      if (!prevPos || tryAugment(prevPos, visited)) {
+        matchPlayerToPos.set(i, pos);
+        matchPosToPlayer.set(pos, i);
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const uncovered = [];
+  for (const pos of NT_FIELD_POSITIONS) {
+    if (!tryAugment(pos, new Set())) uncovered.push(pos);
+  }
+  return uncovered;
+}
+
 export function validateNationalRoster(selectedEntries, tournament) {
   const maxSize = getTournamentRosterLimit(tournament);
   if (selectedEntries.length < 14 || selectedEntries.length > maxSize) {
@@ -949,6 +987,12 @@ export function validateNationalRoster(selectedEntries, tournament) {
   const batters = selectedEntries.length - pitchers;
   if (pitchers < 6 || batters < 8) {
     return { ok: false, msg: `투수 최소 6명, 야수 최소 8명이 필요합니다. (현재 투수 ${pitchers} / 야수 ${batters})` };
+  }
+  const batterPlayers = selectedEntries.map((e) => e.player).filter((p) => !isPitcher(p.pos));
+  const uncovered = findUncoveredFieldPositions(batterPlayers);
+  if (uncovered.length > 0) {
+    const names = uncovered.map((p) => NT_POS_KO[p] || p).join(', ');
+    return { ok: false, msg: `국가대표 명단에서 ${names} 포지션을 소화할 선수가 부족합니다. (주·부포지션 기준)` };
   }
   if (tournament.maxAge) {
     const wcs = selectedEntries.filter((e) => e.isWildcard);
@@ -967,22 +1011,58 @@ export function autoSelectNationalRoster(league, tournament) {
   const targetSize = getTournamentRosterLimit(tournament);
   const targetPitchers = targetSize >= 30 ? 15 : targetSize >= 28 ? 14 : 11;
   const targetBatters = targetSize - targetPitchers;
+  const maxWc = tournament.maxAge ? (tournament.wildcards || 0) : 999;
 
   const picked = [];
+  const pickedIds = new Set();
   let wcUsed = 0;
   let pitchers = 0;
   let batters = 0;
 
-  for (const e of pool) {
-    if (picked.length >= targetSize) break;
-    if (e.isWildcard && wcUsed >= (tournament.wildcards || 0)) continue;
+  const tryPick = (e) => {
+    if (!e || pickedIds.has(e.player.id) || picked.length >= targetSize) return false;
+    if (e.isWildcard && wcUsed >= maxWc) return false;
     const isP = isPitcher(e.player.pos);
-    if (isP && pitchers >= targetPitchers) continue;
-    if (!isP && batters >= targetBatters) continue;
+    if (isP && pitchers >= targetPitchers) return false;
+    if (!isP && batters >= targetBatters) return false;
     picked.push(e);
+    pickedIds.add(e.player.id);
     if (e.isWildcard) wcUsed += 1;
     if (isP) pitchers += 1;
     else batters += 1;
+    return true;
+  };
+
+  // 1) 포수 최소 2명 우선 확보 (주포지션 C 최우선, 부족 시 부포지션 C 보충 — 포수 아닌 선수가 포수 보는 현상 원천 차단!)
+  let catchersPicked = 0;
+  for (const e of pool) {
+    if (catchersPicked >= 2) break;
+    if (e.player.pos === 'C' && tryPick(e)) catchersPicked += 1;
+  }
+  if (catchersPicked < 2) {
+    for (const e of pool) {
+      if (catchersPicked >= 2) break;
+      if ((e.player.secondaryPositions || []).includes('C') && tryPick(e)) catchersPicked += 1;
+    }
+  }
+
+  // 2) 주전 수비 포지션(1B·2B·3B·SS·LF·CF·RF) 최소 1명씩 균형 확보 (주포지션 우선 -> 부포지션)
+  for (const pos of ['SS', '2B', '3B', '1B', 'CF', 'LF', 'RF']) {
+    let found = false;
+    for (const e of pool) {
+      if (e.player.pos === pos && tryPick(e)) { found = true; break; }
+    }
+    if (!found) {
+      for (const e of pool) {
+        if ((e.player.secondaryPositions || []).includes(pos) && tryPick(e)) break;
+      }
+    }
+  }
+
+  // 3) 잔여 투수·야수 슬롯은 기량 순으로 채움
+  for (const e of pool) {
+    if (picked.length >= targetSize) break;
+    tryPick(e);
   }
   return picked;
 }
@@ -995,11 +1075,25 @@ function buildSingleTournamentState(league, tournament) {
   for (const cn of bp.groupOpponents || []) {
     getOrCreateCountryRoster(league, cn);
   }
+  // 수동 선발 시에도 8개 전 포지션 후보가 항상 노출되도록 상위 90명 + 포지션별 최상위 6명(포수 10명) + 자동선발 인원 보장
+  const eligIdSet = new Set(eligible.slice(0, 90).map((e) => e.player.id));
+  for (const e of autoPicked) eligIdSet.add(e.player.id);
+  for (const pos of NT_FIELD_POSITIONS) {
+    const need = pos === 'C' ? 10 : 6;
+    let added = 0;
+    for (const e of eligible) {
+      if (added >= need) break;
+      if (canPlayFieldPos(e.player, pos)) {
+        eligIdSet.add(e.player.id);
+        added += 1;
+      }
+    }
+  }
   return {
     tournament,
     blueprint: bp,
     phase: league.settings?.manualNationalTeam ? 'SELECT' : 'PLAYING',
-    eligibleIds: eligible.slice(0, 90).map((e) => e.player.id),
+    eligibleIds: [...eligIdSet],
     selectedIds: autoPicked.map((e) => e.player.id),
     groupIdx: 0,
     groupW: 0,
@@ -1178,6 +1272,41 @@ export function stepNationalTeamMatch(league, ntState, captureDetails = true) {
     ...(league.overseasKoreans || []).map((p) => [p.id, p])
   ]);
   const roster = ntState.selectedIds.map((id) => allById.get(id)).filter(Boolean);
+  // 기존 세이브의 진행 중 대회에서 소화 불가 포지션이 있다면(포수 포함 8개 전 포지션), 적격 선수를 자동 보충해 비포지션 출전 차단!
+  const missingPosList = findUncoveredFieldPositions(roster.filter((p) => !isPitcher(p.pos)));
+  if (missingPosList.length > 0) {
+    const eligPool = getEligibleNationalPool(league, t);
+    const selSet = new Set(ntState.selectedIds || []);
+    for (const missPos of missingPosList) {
+      if (!findUncoveredFieldPositions(roster.filter((p) => !isPitcher(p.pos))).includes(missPos)) continue;
+      const bestCand = eligPool
+        .filter((e) => !selSet.has(e.player.id) && e.player.pos === missPos && (!e.isWildcard || (t.wildcards || 0) > 0))
+        .sort((a, b) => calcOVR(b.player) - calcOVR(a.player))[0]
+        || eligPool
+          .filter((e) => !selSet.has(e.player.id) && canPlayFieldPos(e.player, missPos))
+          .sort((a, b) => calcOVR(b.player) - calcOVR(a.player))[0];
+      if (!bestCand) continue;
+      // 기존 야수 중 빼도 나머지 커버가 유지되는 최저 오버롤 선수를 교체
+      const curBatters = roster.filter((p) => !isPitcher(p.pos)).sort((a, b) => calcOVR(a) - calcOVR(b));
+      const baseUncov = findUncoveredFieldPositions(curBatters).length;
+      const swapOut = curBatters.find((b) => {
+        const testBatters = curBatters.filter((x) => x.id !== b.id).concat(bestCand.player);
+        return findUncoveredFieldPositions(testBatters).length < baseUncov;
+      });
+      if (swapOut) {
+        const rIdx = roster.indexOf(swapOut);
+        if (rIdx >= 0) roster[rIdx] = bestCand.player;
+        const sIdx = ntState.selectedIds.indexOf(swapOut.id);
+        if (sIdx >= 0) ntState.selectedIds[sIdx] = bestCand.player.id;
+        selSet.delete(swapOut.id);
+        selSet.add(bestCand.player.id);
+      } else {
+        roster.push(bestCand.player);
+        ntState.selectedIds.push(bestCand.player.id);
+        selSet.add(bestCand.player.id);
+      }
+    }
+  }
   const krPower = roster.length ? roster.reduce((s, p) => s + calcOVR(p), 0) / roster.length : 72;
 
   let stageLabel = '';

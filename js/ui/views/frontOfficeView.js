@@ -140,6 +140,7 @@ function renderForeignScoutView(league) {
   const asiaPool = (league.asiaQuarterPool || []).slice(0, 5);
   const remainRefresh = Math.max(0, 2 - (league.foreignRefreshUsed || 0));
   const cooldown = league.phase === 'REGULAR' ? (league.foreignSignCooldownDays || 0) : 0;
+  const asiaCooldown = league.phase === 'REGULAR' ? (league.asiaSignCooldownDays || 0) : 0;
 
   return `
     <div class="card">
@@ -150,6 +151,11 @@ function renderForeignScoutView(league) {
       ${cooldown > 0 ? `
         <div class="fs-11 text-red fw-700 mb-6" style="padding:6px 8px;border-radius:8px;background:rgba(235,87,94,0.12);border:1px solid rgba(235,87,94,0.3)">
           ⏳ 외국인 방출 쿨다운 중 — 앞으로 ${cooldown}일간 새 외국인 선수를 영입할 수 없습니다.
+        </div>
+      ` : ''}
+      ${asiaCooldown > 0 ? `
+        <div class="fs-11 text-red fw-700 mb-6" style="padding:6px 8px;border-radius:8px;background:rgba(235,87,94,0.12);border:1px solid rgba(235,87,94,0.3)">
+          ⏳ 아시아 쿼터 방출 쿨다운 중 — 앞으로 ${asiaCooldown}일간 새 아시아 쿼터 선수를 영입할 수 없습니다.
         </div>
       ` : ''}
       ${allImported.map((p) => `
@@ -199,7 +205,7 @@ function renderForeignScoutView(league) {
       ${asiaPool.map((p) => {
         const candPit = isPitcher(p.pos);
         const aqRoleBlocked = allImported.length >= totalImportSlots - 1 && ((candPit && impBat === 0) || (!candPit && impPit === 0));
-        const aqBlocked = myAsia.length >= ASIA_QUARTER_LIMIT || aqRoleBlocked;
+        const aqBlocked = myAsia.length >= ASIA_QUARTER_LIMIT || asiaCooldown > 0 || aqRoleBlocked;
         return `
         <div class="player-card-row" style="cursor:default">
           <div class="row clickable" style="min-width:0;flex:1" data-action="open-player" data-id="${p.id}">

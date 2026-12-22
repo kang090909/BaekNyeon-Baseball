@@ -378,6 +378,7 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
   const myImpBat = myAllImported.length - myImpPit;
   const importRoleBlocked = (isForeignScout || isAsiaScout) && myAllImported.length >= 3 && ((pitcher && myImpBat === 0) || (!pitcher && myImpPit === 0));
   const cooldownBlocked = league.phase === 'REGULAR' && (league.foreignSignCooldownDays || 0) > 0;
+  const asiaCooldownBlocked = league.phase === 'REGULAR' && (league.asiaSignCooldownDays || 0) > 0;
   const liveTop100Badges = league.getPlayerLiveTop100Badges ? league.getPlayerLiveTop100Badges(p) : [];
   const hasPendingExt = Boolean(!isRetired && p.pendingExtension);
   const preFACooldown = Math.max(0, Number(p.preFACooldownGames || 0));
@@ -451,10 +452,10 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
               <div class="fs-12 fw-700 text-gold mt-6">${esc(p.prevLeagueStats)}</div>
               <div class="fs-11 text-dim mt-6">잠재력 등급은 계약 체결 후 공개됩니다.</div>
               <button class="btn ${isAsiaScout ? 'btn-green' : 'btn-primary'} btn-sm w-full mt-10"
-                ${(isForeignScout && (myForeignCount >= 3 || cooldownBlocked || importRoleBlocked)) || (isAsiaScout && (myAsiaCount >= 1 || importRoleBlocked)) ? 'disabled' : ''}
+                ${(isForeignScout && (myForeignCount >= 3 || cooldownBlocked || importRoleBlocked)) || (isAsiaScout && (myAsiaCount >= 1 || asiaCooldownBlocked || importRoleBlocked)) ? 'disabled' : ''}
                 data-action="${isAsiaScout ? 'sign-asia' : 'sign-foreign'}" data-id="${p.id}">
                 ${isAsiaScout
-                  ? (myAsiaCount >= 1 ? '아시아쿼터 정원(1명) 초과' : importRoleBlocked ? '포지션 구성 불가' : '이 선수 아시아쿼터 계약하기')
+                  ? (asiaCooldownBlocked ? `아시아 쿼터 방출 쿨다운 (${league.asiaSignCooldownDays}일 남음)` : myAsiaCount >= 1 ? '아시아쿼터 정원(1명) 초과' : importRoleBlocked ? '포지션 구성 불가' : '이 선수 아시아쿼터 계약하기')
                   : (cooldownBlocked ? `외국인 방출 쿨다운 (${league.foreignSignCooldownDays}일 남음)` : myForeignCount >= 3 ? '외국인 정원(3명) 초과' : importRoleBlocked ? '포지션 구성 불가' : '이 선수 외국인 영입하기')}
               </button>
             </div>

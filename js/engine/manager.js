@@ -167,6 +167,98 @@ export function managerEvaluatePlayer(manager, player, includeFatigue = true) {
   return score;
 }
 
+// 8개 수비 포지션(C, 1B, 2B, 3B, SS, LF, CF, RF)을 주·부포지션 적합도 최우선 + 최대 기량으로 전역 최적 매칭 (헝가리안 알고리즘)
+// 그리디 순서 때문에 2루수가 1루로 빠지며 유격/2루가 비포수로 채워지는 현상을 수학적으로 완전 차단!
+export function assignOptimalFieldPositions(fieldPositions, primaryPool, fallbackPool, evalFn) {
+  const seen = new Set();
+  const cands = [];
+  for (const b of primaryPool || []) {
+    if (!b || seen.has(b.id)) continue;
+    seen.add(b.id);
+    cands.push({ b, fatiguedFallback: false });
+  }
+  for (const b of fallbackPool || []) {
+    if (!b || seen.has(b.id)) continue;
+    seen.add(b.id);
+    cands.push({ b, fatiguedFallback: true });
+  }
+  const n = fieldPositions.length;
+  const m = cands.length;
+  if (n === 0 || m === 0) return {};
+
+  const rows = Math.min(n, m);
+  // 비용 행렬 (최소화 대상): 적합(주/부포지션)은 -100000 보너스 부여 -> 어떤 경우에도 비포지션보다 우선!
+  const cost = Array.from({ length: rows + 1 }, () => new Array(m + 1).fill(0));
+  for (let i = 1; i <= rows; i++) {
+    const pos = fieldPositions[i - 1];
+    for (let j = 1; j <= m; j++) {
+      const { b, fatiguedFallback } = cands[j - 1];
+      const isNat = b.pos === pos;
+      const isSec = !isNat && (b.secondaryPositions || []).includes(pos);
+      const rawEval = Number(evalFn(b));
+      let weight = Number.isFinite(rawEval) ? rawEval : 50;
+      if (isNat) weight += 100000;
+      else if (isSec) weight += 100000 - 5.5;
+      if (fatiguedFallback) weight -= 18;
+      cost[i][j] = -weight;
+    }
+  }
+
+  // 표준 1-indexed O(rows^2 * m) 헝가리안 알고리즘 (rows <= m 보장)
+  const u = new Array(rows + 1).fill(0);
+  const v = new Array(m + 1).fill(0);
+  const p = new Array(m + 1).fill(0);
+  const way = new Array(m + 1).fill(0);
+  for (let i = 1; i <= rows; i++) {
+    p[0] = i;
+    let j0 = 0;
+    const minv = new Array(m + 1).fill(Infinity);
+    const used = new Array(m + 1).fill(false);
+    do {
+      used[j0] = true;
+      const i0 = p[j0];
+      let delta = Infinity;
+      let j1 = 0;
+      for (let j = 1; j <= m; j++) {
+        if (used[j]) continue;
+        const cur = cost[i0][j] - u[i0] - v[j];
+        if (cur < minv[j]) {
+          minv[j] = cur;
+          way[j] = j0;
+        }
+        if (minv[j] < delta) {
+          delta = minv[j];
+          j1 = j;
+        }
+      }
+      if (j1 === 0) break;
+      for (let j = 0; j <= m; j++) {
+        if (used[j]) {
+          u[p[j]] += delta;
+          v[j] -= delta;
+        } else {
+          minv[j] -= delta;
+        }
+      }
+      j0 = j1;
+    } while (p[j0] !== 0);
+    if (j0 === 0) continue;
+    do {
+      const j1 = way[j0];
+      p[j0] = p[j1];
+      j0 = j1;
+    } while (j0 !== 0);
+  }
+
+  const assigned = {};
+  for (let j = 1; j <= m; j++) {
+    if (p[j] > 0 && p[j] <= rows) {
+      assigned[fieldPositions[p[j] - 1]] = cands[j - 1].b;
+    }
+  }
+  return assigned;
+}
+
 export function buildManagerDepthChart(teamPlayers, manager, { unlimitedRoster = false } = {}) {
   const healthy = teamPlayers.filter((p) => p.injuryDays <= 0);
   const injured = teamPlayers.filter((p) => p.injuryDays > 0);
@@ -212,13 +304,10 @@ export function buildManagerDepthChart(teamPlayers, manager, { unlimitedRoster =
     if (found) coreIds.add(found.id);
     return found || null;
   };
-  // 주전 8개 수비 포지션 + DH 확보
-  for (const pos of fieldPositions) {
-    const nat = pickRosterSlot((b) => b.pos === pos);
-    if (!nat) {
-      const sec = pickRosterSlot((b) => (b.secondaryPositions || []).includes(pos));
-      if (!sec) pickRosterSlot(() => true);
-    }
+  // 주전 8개 수비 포지션 최적 매칭 확보 (주/부포지션 전원 커버!)
+  const coreAssigned = assignOptimalFieldPositions(fieldPositions, allBattersByRoster, [], rosterEval);
+  for (const b of Object.values(coreAssigned)) {
+    if (b) coreIds.add(b.id);
   }
   pickRosterSlot(() => true); // DH급 핵심 타자
   // 벤치 포지션 균형 확보: 백업 포수 1 + 내야 2 + 외야 2 + 잔여 최고 타자 (#31)
@@ -244,24 +333,9 @@ export function buildManagerDepthChart(teamPlayers, manager, { unlimitedRoster =
   }
   const pickPool = battersForGame.filter((b) => restedSet.has(b.id));
 
-  const startersByPos = {};
-  const usedBatters = new Set();
-
-  for (const pos of fieldPositions) {
-    const natBest = pickPool.find((b) => b.pos === pos && !usedBatters.has(b.id));
-    const secBest = pickPool.find((b) => (b.secondaryPositions || []).includes(pos) && !usedBatters.has(b.id));
-    let best = natBest;
-    if (!best && secBest) {
-      best = secBest;
-    } else if (best && secBest && gameEval(secBest) > gameEval(best) + 5.5) {
-      best = secBest;
-    }
-    if (!best) best = pickPool.find((b) => !usedBatters.has(b.id)) || battersForGame.find((b) => !usedBatters.has(b.id));
-    if (best) {
-      startersByPos[pos] = best;
-      usedBatters.add(best.id);
-    }
-  }
+  // 8개 수비 포지션 전부 주포지션·부포지션 기반으로 전역 최적 배정 (비적합 포지션 출전 원천 차단!)
+  const startersByPos = assignOptimalFieldPositions(fieldPositions, pickPool, battersForGame, gameEval);
+  const usedBatters = new Set(Object.values(startersByPos).filter(Boolean).map((b) => b.id));
 
   const dhCandidate = pickPool
     .filter((b) => !usedBatters.has(b.id))

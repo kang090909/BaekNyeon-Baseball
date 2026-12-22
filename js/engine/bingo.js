@@ -134,6 +134,17 @@ function buildCriteriaCatalog(league) {
     });
   }
 
+  const isMLB = (league.awardStyle || 'KBO') === 'MLB';
+  const positionAwardCrits = isMLB
+    ? [
+        { id: 'award_gg_mlb', kind: 'award', label: '골드글러브', sub: '수비상', match: (p) => p.awards.some((a) => a.includes('골드글러브') || a.includes('플래티넘')) },
+        { id: 'award_ss_mlb', kind: 'award', label: '실버슬러거', sub: '타격상', match: (p) => p.awards.some((a) => a.includes('실버슬러거')) }
+      ]
+    : [
+        { id: 'award_gg', kind: 'award', label: '골든글러브', sub: '포지션상', match: (p) => p.awards.some((a) => a.includes('골든글러브')) },
+        { id: 'award_def_kbo', kind: 'award', label: 'KBO 수비상', sub: '수비상', match: (p) => p.awards.some((a) => a.includes('수비상')) }
+      ];
+
   const extras = [
     { id: 'pos_SP', kind: 'pos', label: '선발 투수', sub: 'SP', match: (p) => p.pos === 'SP' },
     { id: 'pos_RP', kind: 'pos', label: '구원 투수', sub: 'RP', match: (p) => p.pos === 'RP' },
@@ -146,7 +157,7 @@ function buildCriteriaCatalog(league) {
     { id: 'attr_nt', kind: 'award', label: '국가대표', sub: '태극마크', match: (p) => p.ntCapsCount >= 1 },
     { id: 'attr_multi', kind: 'attr', label: '2개 구단+', sub: '이적 경력', match: (p) => p.teamsSet.size >= 2 },
     { id: 'attr_oneclub', kind: 'attr', label: '원클럽 5년+', sub: '프랜차이즈', match: (p) => p.oneClubYears >= 5 && p.teamsSet.size === 1 },
-    { id: 'award_gg', kind: 'award', label: '골든글러브', sub: '포지션상', match: (p) => p.awards.some((a) => a.includes('골든글러브') || a.includes('골드글러브') || a.includes('실버슬러거') || a.includes('수비상')) },
+    ...positionAwardCrits,
     { id: 'award_major', kind: 'award', label: 'MVP·신인왕', sub: '주요 수상', match: (p) => p.awards.some((a) => a.includes('MVP') || a.includes('신인왕')) },
     { id: 'award_hof', kind: 'award', label: '명예의 전당', sub: 'HOF', match: (p) => p.isHOF },
     { id: 'st_hr20', kind: 'stat', label: '시즌 20HR+', sub: '단일시즌', match: (p) => !p.isPitcher && p.maxHR >= 20 },

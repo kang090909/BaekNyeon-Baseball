@@ -12,7 +12,7 @@ import { renderLeagueView } from './views/leagueView.js';
 import { renderHistoryView, renderBingoSearchResultsHtml } from './views/historyView.js';
 import { renderPlayerModal } from './views/playerModal.js';
 
-const CACHE_VERSION = 'baeknyeon-baseball-v77';
+const CACHE_VERSION = 'baeknyeon-baseball-v80';
 
 const uiState = {
   tab: 'match',
@@ -145,7 +145,7 @@ if ('serviceWorker' in navigator) {
     window.location.reload();
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js?v=77').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=80').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   });
@@ -2805,6 +2805,7 @@ document.addEventListener('click', (e) => {
     if (simRuntime.mode !== 'IDLE') return;
     const asg = league.currentAllStarGame;
     if (!asg) { showToast('중계 가능한 올해 올스타전 경기 데이터가 없습니다.'); return; }
+    resetBatchRecord(0);
     uiState.boxSide = null;
     uiState.inMatchScreen = true;
     uiState.lastScreenGame = asg;
@@ -2834,11 +2835,7 @@ document.addEventListener('click', (e) => {
       showToast('팀 캡틴(주장)을 먼저 지정해야 경기를 진행할 수 있습니다.');
       return;
     }
-    if (uiState.inMatchScreen) {
-      simRuntime.batchTotal = (simRuntime.batchTotal || 0) + 1;
-    } else {
-      resetBatchRecord(1);
-    }
+    resetBatchRecord(1);
     simRuntime.batchRemaining = 1;
     simRuntime.batchCancelAfterCurrent = false;
     startNextBatchGame();
@@ -2862,11 +2859,7 @@ document.addEventListener('click', (e) => {
     const gameObj = league.stepPostseasonGame(true);
     if (!gameObj) return;
     league.saveToLocal();
-    if (uiState.inMatchScreen) {
-      simRuntime.batchTotal = (simRuntime.batchTotal || 0) + 1;
-    } else {
-      resetBatchRecord(1);
-    }
+    resetBatchRecord(1);
     simRuntime.fastPostseasonSeries = false;
     simRuntime.psSeriesStage = null;
     uiState.boxSide = null;
