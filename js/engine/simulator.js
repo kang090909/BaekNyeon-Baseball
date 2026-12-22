@@ -775,7 +775,15 @@ export function simulateGame({
               slot.player = sub;
               if (recordStats) {
                 sub.stats.g += 1;
-                if (slot.fieldPos === 'DH') sub.stats.dhG = (sub.stats.dhG || 0) + 1;
+                sub.stats.posGames = sub.stats.posGames || {};
+                const subFp = slot.fieldPos || sub.pos;
+                if (subFp) sub.stats.posGames[subFp] = (sub.stats.posGames[subFp] || 0) + 1;
+                if (slot.fieldPos === 'DH') {
+                  sub.stats.dhG = (sub.stats.dhG || 0) + 1;
+                } else if (slot.fieldPos) {
+                  sub.posGamesPlayed = sub.posGamesPlayed || {};
+                  sub.posGamesPlayed[slot.fieldPos] = (sub.posGamesPlayed[slot.fieldPos] || 0) + 1;
+                }
               }
               if (trackMisc) ensureRecBat(sub, off.team.id);
               if (!off.hitTracker[sub.id]) off.hitTracker[sub.id] = { s1: false, s2: false, s3: false, hr: false, player: sub };

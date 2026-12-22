@@ -1,7 +1,7 @@
 import { LEAGUE_TEAMS, OFFSEASON_PHASES, SEASON_GAME_OPTIONS, SIM_STYLES } from '../data/constants.js';
 import { League } from '../engine/league.js';
 import { calcOVR, isPitcher, calcBattingMetrics, calcPitchingMetrics } from '../engine/player.js';
-import { evaluateBatterAwardPositions } from '../engine/offseason.js';
+import { evaluateBatterAwardPositions, isQualifiedForAnyFixedPos } from '../engine/offseason.js';
 import { createBingoPuzzle, submitBingoGuess } from '../engine/bingo.js';
 import { esc, fmtMoney, fmtAvg, fmtEra, fmtWar, renderTeamBadge, renderTeamLogo, renderPosPill, renderPotential, renderAttrBar, renderPosBreakdownHtml } from './helpers.js';
 import { renderPlayerPortrait, renderMysteryPortrait } from './portrait.js';
@@ -12,7 +12,7 @@ import { renderLeagueView } from './views/leagueView.js';
 import { renderHistoryView, renderBingoSearchResultsHtml } from './views/historyView.js';
 import { renderPlayerModal } from './views/playerModal.js';
 
-const CACHE_VERSION = 'baeknyeon-baseball-v73';
+const CACHE_VERSION = 'baeknyeon-baseball-v74';
 
 const uiState = {
   tab: 'match',
@@ -145,7 +145,7 @@ if ('serviceWorker' in navigator) {
     window.location.reload();
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js?v=73').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=74').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   });
@@ -1548,6 +1548,9 @@ function renderAwardRosterPickerModal(league, picker) {
   const showAllPos = !!picker.showAllPos || filterPos === 'ALL';
 
   const isUtilityAward = filterPos === 'UT' || String(picker.targetKey || '').endsWith('_UT');
+  const awStyleForPicker = league.offseason?.awards?.awardStyle || league.awardStyle || 'KBO';
+  const pickerCat = String(picker.targetKey || '').startsWith('mlb_ss_') ? 'SS'
+    : String(picker.targetKey || '').startsWith('def_') ? 'DEF' : 'GG';
   const matchesPos = (p) => {
     if (showAllPos || filterPos === 'ALL') return true;
     if (filterPos === 'P') return isPitcher(p.pos);
@@ -1555,7 +1558,8 @@ function renderAwardRosterPickerModal(league, picker) {
     if (filterPos === 'UT') {
       if (isPitcher(p.pos)) return false;
       const ev = evaluateBatterAwardPositions(p, league.seasonGames || 144);
-      return ev.isUtility || ev.hasMultiPos || (p.secondaryPositions || []).length > 0;
+      if (isQualifiedForAnyFixedPos(ev, pickerCat, awStyleForPicker)) return false;
+      return ev.isUtility || ev.entries.length >= 2;
     }
     if (filterPos === 'OF') {
       if (isPitcher(p.pos)) return false;
@@ -1602,7 +1606,7 @@ function renderAwardRosterPickerModal(league, picker) {
     const utilPosLine = isUtilityAward && !isPitcher(p.pos)
       ? (() => {
           const ev = evaluateBatterAwardPositions(p, league.seasonGames || 144);
-          return ev.posBreakdown ? `<div class="fs-11 text-blue fw-700" style="line-height:1.35">출장: ${renderPosBreakdownHtml(ev.posBreakdown)}</div>` : '';
+          return ev.posBreakdown ? `<div class="fs-11 text-blue fw-700" style="line-height:1.35">${renderPosBreakdownHtml(ev.posBreakdown, '출장: ')}</div>` : '';
         })()
       : '';
     if (isDefenseAward) {
@@ -2678,10 +2682,24 @@ document.addEventListener('click', (e) => {
   if (action === 'set-ui') {
     const key = btn.dataset.key;
     uiState[key] = btn.dataset.val;
+    if (key === 'tradeHistTeamId') uiState.tradeHistLimit = 10;
     if (['batSort', 'pitSort', 'rosterSort'].includes(key)) {
       renderPreservingTableScroll();
       return;
     }
+    render(); return;
+  }
+  if (action === 'trade-hist-more') {
+    const cur = uiState.tradeHistLimit === 'ALL' ? 10 : Math.max(10, Number(uiState.tradeHistLimit || 10));
+    uiState.tradeHistLimit = cur + 10;
+    render(); return;
+  }
+  if (action === 'trade-hist-all') {
+    uiState.tradeHistLimit = 'ALL';
+    render(); return;
+  }
+  if (action === 'trade-hist-reset') {
+    uiState.tradeHistLimit = 10;
     render(); return;
   }
   if (action === 'set-top-role') {

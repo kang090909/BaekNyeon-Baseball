@@ -1869,6 +1869,9 @@ function renderTradeCenter(league, uiState) {
       ? allTrades
       : allTrades.filter((tr) => (tr.teamIds || []).includes(selTeam));
     const countByTeam = (tid) => allTrades.filter((tr) => (tr.teamIds || []).includes(tid)).length;
+    const tradeLimit = uiState.tradeHistLimit === 'ALL' ? filteredTrades.length : Math.max(10, Number(uiState.tradeHistLimit || 10));
+    const shownTrades = filteredTrades.slice(0, tradeLimit);
+    const remainCount = Math.max(0, filteredTrades.length - shownTrades.length);
 
     return `
       ${tradeSubBar}
@@ -1885,7 +1888,7 @@ function renderTradeCenter(league, uiState) {
             </button>
           `).join('')}
         </div>
-        ${filteredTrades.length > 0 ? filteredTrades.map((tr) => {
+        ${shownTrades.length > 0 ? shownTrades.map((tr) => {
           const involvesUser = (tr.teamIds || []).includes(league.userTeamId);
           const phaseTxt = tr.phase === 'REGULAR' ? `${tr.day}경기차` : tr.phase === 'POSTSEASON' ? '가을야구' : '스토브리그';
           return `
@@ -1918,6 +1921,16 @@ function renderTradeCenter(league, uiState) {
             </div>
           `;
         }).join('') : '<div class="fs-12 text-dim">아직 성사된 트레이드 기록이 없습니다.</div>'}
+        ${filteredTrades.length > 10 ? `
+          <div class="row mt-10" style="gap:6px">
+            ${remainCount > 0 ? `
+              <button class="btn btn-secondary btn-xs" style="flex:1" data-action="trade-hist-more">10개 더 보기 (${Math.min(10, remainCount)}건)</button>
+              <button class="btn btn-primary btn-xs" style="flex:1" data-action="trade-hist-all">전체 보기 (${filteredTrades.length}건)</button>
+            ` : `
+              <button class="btn btn-secondary btn-xs w-full" data-action="trade-hist-reset">최근 10개만 보기</button>
+            `}
+          </div>
+        ` : ''}
       </div>
     `;
   }

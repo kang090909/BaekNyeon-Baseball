@@ -42,14 +42,15 @@ export function fmtWar(v) {
   return n.toFixed(1);
 }
 
-// 유틸리티 포지션 출장 내역: 컴팩트 표기(G) + 1~3번째 포지션 1열, 4번째 포지션부터 2열 (절대 단어 중간 줄바꿈 없음!)
-export function renderPosBreakdownHtml(posBreakdown) {
+// 유틸리티 포지션 출장 내역: 컴팩트 표기(G) + 1~3번째 포지션 1열(접두어 포함), 4번째 포지션부터 2열 (절대 단어 중간 줄바꿈 없음!)
+export function renderPosBreakdownHtml(posBreakdown, prefix = '') {
   if (!posBreakdown) return '';
   const parts = String(posBreakdown)
     .split(' · ')
     .map((s) => s.trim().replace(/경기$/g, 'G'))
     .filter(Boolean);
-  const row1 = `<span style="display:block;white-space:nowrap">${esc(parts.slice(0, 3).join(' · '))}</span>`;
+  if (parts.length === 0) return '';
+  const row1 = `<span style="display:block;white-space:nowrap">${esc(prefix)}${esc(parts.slice(0, 3).join(' · '))}</span>`;
   if (parts.length <= 3) return row1;
   const row2 = `<span style="display:block;white-space:nowrap">${esc(parts.slice(3).join(' · '))}</span>`;
   return `${row1}${row2}`;
@@ -125,13 +126,13 @@ export function fmtShortPlayerName(playerOrName, isForeignHint = false) {
 
 export function renderTeamLogo(team, size = 20) {
   if (!team) return `<span class="tag" style="padding:0 4px;font-size:9px">FA</span>`;
-  return `<img class="team-logo-inline" src="./assets/logos/${esc(team.id)}.png?v=73" alt="${esc(team.short)}" title="${esc(team.fullName)}" style="width:${size}px;height:${size}px" loading="lazy" />`;
+  return `<img class="team-logo-inline" src="./assets/logos/${esc(team.id)}.png?v=74" alt="${esc(team.short)}" title="${esc(team.fullName)}" style="width:${size}px;height:${size}px" loading="lazy" />`;
 }
 
 export function renderTeamBadge(team, small = false) {
   if (!team) return `<span class="team-badge ${small ? 'sm' : ''}" style="background:#334155">FA</span>`;
   const sz = small ? 22 : 34;
-  return `<span class="team-logo-wrap ${small ? 'sm' : ''}" title="${esc(team.fullName)}"><img class="team-logo-img" src="./assets/logos/${esc(team.id)}.png?v=73" alt="${esc(team.short)}" width="${sz}" height="${sz}" /></span>`;
+  return `<span class="team-logo-wrap ${small ? 'sm' : ''}" title="${esc(team.fullName)}"><img class="team-logo-img" src="./assets/logos/${esc(team.id)}.png?v=74" alt="${esc(team.short)}" width="${sz}" height="${sz}" /></span>`;
 }
 
 export function renderPosPill(pos) {

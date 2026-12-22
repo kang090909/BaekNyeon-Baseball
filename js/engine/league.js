@@ -226,7 +226,7 @@ export class League {
     backfillAllOverseasHistories(this);
 
     // 기존 세이브의 과거 시즌 유틸리티 상 소급 선정·엄격 감사 및 시상 지표 통일!
-    if ((this.awardUtilityMigrationVersion || 0) < 2) {
+    if ((this.awardUtilityMigrationVersion || 0) < 3) {
       auditAndBackfillHistoricalUtilityAwards(this);
     }
 
@@ -401,7 +401,7 @@ export class League {
     league.teamSeasonHistory = {};
     league.draftPickOwnership = {};
     league.overseasCareerLogicVersion = 3;
-    league.awardUtilityMigrationVersion = 2;
+    league.awardUtilityMigrationVersion = 3;
     league.miscRecords = {};
     league.liveStreaks = { batters: {}, pitchers: {}, teams: {} };
     league.seasonMilestonesAnnounced = {};
