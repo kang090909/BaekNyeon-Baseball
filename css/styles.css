@@ -996,6 +996,8 @@ select.chip option {
   border-radius: 12px;
   font-size: 12px;
   font-weight: 600;
+  line-height: 1.45;
+  white-space: pre-line;
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.45);
   animation: toastIn 0.2s ease;
 }

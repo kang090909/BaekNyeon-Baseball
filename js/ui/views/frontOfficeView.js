@@ -1910,7 +1910,14 @@ function renderTradeCenter(league, uiState) {
                   for (const rp of sd.received || []) {
                     items.push(`<span class="link-name" data-action="open-player" data-id="${rp.id}"><b>${esc(rp.name)}</b>(${rp.pos}, OVR ${rp.ovr || '-'})</span>`);
                   }
-                  if (sd.picks?.length) items.push(`<span class="text-gold fw-700">${sd.picks.join(', ')} 지명권</span>`);
+                  for (const pk of sd.picks || []) {
+                    const drafted = league.resolveTradePickPlayer ? league.resolveTradePickPlayer(tr, sd, pk) : (sd.pickPlayers?.[pk] || null);
+                    if (drafted?.id) {
+                      items.push(`<span class="link-name text-gold fw-700" data-action="open-player" data-id="${drafted.id}" title="${esc(drafted.name || '')}${drafted.pos ? `(${drafted.pos})` : ''} 지명">${esc(pk)} 지명권</span>`);
+                    } else {
+                      items.push(`<span class="text-gold fw-700">${esc(pk)} 지명권</span>`);
+                    }
+                  }
                   if (sd.cash > 0) items.push(`<span class="text-green fw-700">현금 ${fmtMoney(sd.cash)}</span>`);
                   return `
                     <div class="fs-11" style="background:#0a111e;border:1px solid var(--border);border-radius:7px;padding:5px 8px">

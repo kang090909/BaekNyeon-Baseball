@@ -94,9 +94,11 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
     ? (p.retiredYear ? `${p.retiredYear}년` : '-')
     : (p.isForeign || p.isAsiaQuarter)
       ? (p.isAsiaQuarter ? '아시아쿼터(1년)' : '외국인(1년)')
-      : Math.max(0, FA_SERVICE_YEARS - p.serviceYears) === 0
-        ? 'FA 자격 충족'
-        : `FA까지 ${FA_SERVICE_YEARS - p.serviceYears}년`;
+      : p.pendingExtension
+        ? `${p.pendingExtension.startYear} 연장`
+        : Math.max(0, FA_SERVICE_YEARS - p.serviceYears) === 0
+          ? 'FA 자격 충족'
+          : `FA까지 ${FA_SERVICE_YEARS - p.serviceYears}년`;
 
   const attrHtml = pitcher
     ? `
@@ -377,7 +379,11 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
   const importRoleBlocked = (isForeignScout || isAsiaScout) && myAllImported.length >= 3 && ((pitcher && myImpBat === 0) || (!pitcher && myImpPit === 0));
   const cooldownBlocked = league.phase === 'REGULAR' && (league.foreignSignCooldownDays || 0) > 0;
   const liveTop100Badges = league.getPlayerLiveTop100Badges ? league.getPlayerLiveTop100Badges(p) : [];
-  const canPreFA = !isRetired && isMyPlayer && !p.isForeign && !p.isAsiaQuarter && p.serviceYears >= 5 && p.serviceYears < FA_SERVICE_YEARS;
+  const hasPendingExt = Boolean(!isRetired && p.pendingExtension);
+  const preFACooldown = Math.max(0, Number(p.preFACooldownGames || 0));
+  const canPreFA = !isRetired && isMyPlayer && !p.isForeign && !p.isAsiaQuarter
+    && p.serviceYears >= 5 && p.serviceYears < FA_SERVICE_YEARS
+    && !hasPendingExt && (p.contractYears || 1) <= 1;
   const canLarryBird = !isRetired && isMyPlayer && isLarryBirdEligible(p, league.userTeamId);
   const isLarryBird = !isRetired && league.larryBirdByTeam?.[league.userTeamId] === p.id;
   const isCaptain = !isRetired && league.isPlayerCaptain?.(p.id, p.teamId);
@@ -562,21 +568,32 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
             `;
           })()}
 
+          ${hasPendingExt ? `
+            <div class="card gold-border">
+              <div class="card-title mb-6">✅ 비FA 다년 연장계약 확정</div>
+              <div class="fs-12 text-gold fw-700">${p.pendingExtension.startYear}시즌부터 ${p.pendingExtension.years}년 · 연 ${fmtMoney(p.pendingExtension.annualSalary)} (총 ${fmtMoney(p.pendingExtension.annualSalary * p.pendingExtension.years)})</div>
+            </div>
+          ` : ''}
+
           ${canPreFA && !uiState?.inMatchScreen ? `
             <div class="card gold-border">
-              <div class="card-title mb-6">📝 비FA 사전 다년 연장계약 제안</div>
+              <div class="card-head" style="margin-bottom:6px">
+                <div class="card-title">📝 비FA 사전 다년 연장계약 제안</div>
+                ${preFACooldown > 0 ? `<span class="tag red">${preFACooldown}경기 후 재제안</span>` : `<span class="tag blue">${league.year + 1}시즌부터 적용</span>`}
+              </div>
               <div class="row" style="flex-wrap:wrap;gap:6px">
-                <select id="prefa-years" class="chip">
-                  <option value="3">3년</option><option value="4" selected>4년</option><option value="5">5년</option><option value="6">6년</option>
-                </select>
+                <div class="money-inputs">
+                  <input id="prefa-years" type="number" min="2" max="10" value="4" class="input-field money-num" ${preFACooldown > 0 ? 'disabled' : ''} />
+                  <span class="fs-11 fw-700">년</span>
+                </div>
                 <div class="money-inputs">
                   <span class="fs-11 text-sub">연봉</span>
-                  <input id="prefa-uk" type="number" min="0" max="50" value="${suggestedUk}" class="input-field money-num" />
+                  <input id="prefa-uk" type="number" min="0" max="50" value="${suggestedUk}" class="input-field money-num" ${preFACooldown > 0 ? 'disabled' : ''} />
                   <span class="fs-11 fw-700">억</span>
-                  <input id="prefa-cheon" type="number" min="0" max="9" value="${suggestedCheon}" class="input-field money-num" />
+                  <input id="prefa-cheon" type="number" min="0" max="9" value="${suggestedCheon}" class="input-field money-num" ${preFACooldown > 0 ? 'disabled' : ''} />
                   <span class="fs-11 fw-700">천만</span>
                 </div>
-                <button class="btn btn-primary btn-xs" data-action="extend-prefa" data-id="${p.id}">제안</button>
+                <button class="btn btn-primary btn-xs" data-action="extend-prefa" data-id="${p.id}" ${preFACooldown > 0 ? 'disabled' : ''}>제안</button>
               </div>
             </div>
           ` : ''}

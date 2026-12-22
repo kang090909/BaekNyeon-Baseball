@@ -12,7 +12,7 @@ import { renderLeagueView } from './views/leagueView.js';
 import { renderHistoryView, renderBingoSearchResultsHtml } from './views/historyView.js';
 import { renderPlayerModal } from './views/playerModal.js';
 
-const CACHE_VERSION = 'baeknyeon-baseball-v76';
+const CACHE_VERSION = 'baeknyeon-baseball-v77';
 
 const uiState = {
   tab: 'match',
@@ -145,7 +145,7 @@ if ('serviceWorker' in navigator) {
     window.location.reload();
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js?v=76').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=77').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   });
@@ -3269,10 +3269,11 @@ document.addEventListener('click', (e) => {
   }
   if (action === 'set-larry-bird') { const r = league.setLarryBirdPlayer(btn.dataset.id); showToast(r.msg); saveAndRender(); return; }
   if (action === 'extend-prefa') {
-    const y = Number(document.getElementById('prefa-years')?.value || 4);
+    const rawY = Number(document.getElementById('prefa-years')?.value);
+    const y = Number.isFinite(rawY) ? Math.round(rawY) : 0;
     const uk = Math.max(0, Number(document.getElementById('prefa-uk')?.value || 0));
     const cheon = Math.max(0, Math.min(9, Number(document.getElementById('prefa-cheon')?.value || 0)));
-    const s = Math.max(3000, uk * 10000 + cheon * 1000);
+    const s = Math.max(0, Math.round(uk * 10000 + cheon * 1000));
     const r = league.extendPreFAPlayer(btn.dataset.id, y, s);
     showToast(r.msg); saveAndRender(); return;
   }

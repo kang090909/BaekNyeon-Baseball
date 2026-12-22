@@ -1419,14 +1419,17 @@ export function calculateTeamCapStatus(league, teamId) {
   let lbPlayer = null;
 
   for (const p of players) {
-    rawPayroll += (p.salary || 0);
+    const effSal = (league.phase === 'OFFSEASON' && p.pendingExtension && p.pendingExtension.startYear <= league.year + 1)
+      ? p.pendingExtension.annualSalary
+      : (p.salary || 0);
+    rawPayroll += effSal;
     // #5 실제 KBO 규정: 외국인 선수(아시아쿼터 포함) 연봉은 샐러리캡 산정에서 제외!
     if (p.isForeign || p.isAsiaQuarter) continue;
     if (lbId && p.id === lbId && isLarryBirdEligible(p, teamId)) {
-      capPayroll += Math.round((p.salary || 0) * 0.5);
+      capPayroll += Math.round(effSal * 0.5);
       lbPlayer = p;
     } else {
-      capPayroll += (p.salary || 0);
+      capPayroll += effSal;
     }
   }
   const overAmount = Math.max(0, capPayroll - cap.ceiling);
@@ -1783,6 +1786,17 @@ export function computeKBOFAGrade(teamRank, leagueRank, evalAge, evalFaCount, pr
 }
 
 export function prepareRosterAndForeignPhase(league) {
+  // 지난 시즌 중 체결된 비FA 사전 다년계약(다음 시즌 시작 조건)을 새 시즌 연봉·계약기간에 정식 적용! (FA 공시·자동연장보다 먼저 처리)
+  for (const p of league.players || []) {
+    if (p.pendingExtension && p.pendingExtension.startYear <= league.year + 1) {
+      const ext = p.pendingExtension;
+      p.salary = ext.annualSalary;
+      p.contractYears = ext.years;
+      p.preFAExtendedYear = ext.signedYear || league.year;
+      p.pendingExtension = null;
+    }
+  }
+
   // 리그 전체 연봉 분포 + 당해 샐러리캡 기반 동적 대형 연봉 기준점 산출
   const salBench = league.getSalaryBenchmark();
   const faMinFloor = Math.max(8000, Math.round((salBench.bigContractLine * 0.08) / 1000) * 1000);
@@ -2035,7 +2049,7 @@ export function prepareRosterAndForeignPhase(league) {
     const cap = calculateTeamCapStatus(league, t.id);
     if (cap.capPayroll > cap.ceiling * 0.90) continue;
     const extCands = league.getTeamPlayers(t.id)
-      .filter((p) => !p.isForeign && !p.isAsiaQuarter && p.serviceYears >= 5 && p.serviceYears < FA_SERVICE_YEARS && p.contractYears <= 1 && p.age <= 30 && calcOVR(p) >= 75)
+      .filter((p) => !p.isForeign && !p.isAsiaQuarter && !p.pendingExtension && p.serviceYears >= 5 && p.serviceYears < FA_SERVICE_YEARS && p.contractYears <= 1 && p.age <= 30 && calcOVR(p) >= 75)
       .sort((a, b) => calcOVR(b) - calcOVR(a));
     const star = extCands[0];
     if (!star) continue;
@@ -2646,7 +2660,41 @@ export function finalizeDraftPick(league, teamId, player) {
   if (teamId !== league.userTeamId) league.trimTeamToRosterLimit?.(teamId, player.id);
 
   const overallPick = (d.currentRound - 1) * 10 + d.currentPickIndex + 1;
+  const baseOrd = d.currentRound === 1
+    ? (d.baseRound1Order || d.normalOrder || [])
+    : (d.baseNormalOrder || d.normalOrder || []);
+  const origTeamId = baseOrd[d.currentPickIndex] || teamId;
+  player.draftOrigTeamId = origTeamId;
   player.entryPath = `${league.year + 1} 신인 ${d.currentRound}라운드 ${overallPick}순위 (${league.getTeam(teamId)?.short || ''})`;
+
+  // 트레이드로 교환된 1R/2R/3R 지명권으로 지명된 선수 정보를 해당 역대 트레이드 기록에 연결!
+  if (league.phase === 'OFFSEASON' && d.currentRound <= 3 && origTeamId && origTeamId !== teamId) {
+    const pk = `${d.currentRound}R`;
+    const draftYr = league.year + 1;
+    const matchedTr = (league.tradeHistory || []).find((tr) => {
+      if (!tr || !Array.isArray(tr.sides) || tr.sides.length < 2) return false;
+      const yrOk = tr.draftTargetYear ? tr.draftTargetYear === draftYr : tr.year === league.year;
+      if (!yrOk) return false;
+      const s0 = tr.sides[0];
+      const s1 = tr.sides[1];
+      return (s0?.teamId === teamId && s1?.teamId === origTeamId && (s0.picks || []).includes(pk))
+        || (s1?.teamId === teamId && s0?.teamId === origTeamId && (s1.picks || []).includes(pk));
+    });
+    if (matchedTr) {
+      const targetSide = matchedTr.sides.find((s) => s?.teamId === teamId && (s.picks || []).includes(pk));
+      if (targetSide) {
+        targetSide.pickPlayers = targetSide.pickPlayers || {};
+        targetSide.pickPlayers[pk] = {
+          id: player.id,
+          name: player.name,
+          pos: player.pos,
+          draftYear: draftYr,
+          round: d.currentRound,
+          pick: overallPick
+        };
+      }
+    }
+  }
   d.history.push({
     round: d.currentRound,
     pick: overallPick,
@@ -2695,29 +2743,68 @@ export function finalizeDraftPick(league, teamId, player) {
 
 export function attemptPreFAExtension(league, playerId, years, annualSalary) {
   const p = league.getPlayer(playerId);
-  if (!p || p.teamId !== league.userTeamId) return { ok: false, msg: '우리 구단 선수가 아닙니다.' };
+  if (!p || p.retired || p.teamId !== league.userTeamId) return { ok: false, msg: '우리 구단 현역 선수가 아닙니다.' };
   if (p.isForeign || p.isAsiaQuarter) return { ok: false, msg: '외국인/아시아쿼터 선수는 비FA 다년계약 대상이 아닙니다.' };
   if (p.serviceYears < 5 || p.serviceYears >= FA_SERVICE_YEARS) {
     return { ok: false, msg: 'FA 자격 취득 1~3년 전(5~7년차) 선수만 비FA 사전 연장계약이 가능합니다.' };
   }
+  if (p.pendingExtension) {
+    return { ok: false, msg: `${p.name} 선수는 이미 ${p.pendingExtension.startYear}시즌부터 적용되는 다년 연장계약이 확정되어 있습니다.` };
+  }
+  if ((p.contractYears || 1) > 1) {
+    return { ok: false, msg: `${p.name} 선수는 이미 다년 계약(${p.contractYears}년 남음)이 진행 중입니다.` };
+  }
+  if ((p.preFACooldownGames || 0) > 0) {
+    return { ok: false, msg: `협상 결렬 후 재제안 대기 중입니다.\n(${p.preFACooldownGames}경기 후 다시 제안 가능)` };
+  }
+
+  const parsedYears = Math.round(Number(years));
+  const parsedAnnual = Math.round(Number(annualSalary));
+  if (!Number.isFinite(parsedYears) || parsedYears < 2) {
+    return { ok: false, msg: '계약 기간은 최소 2년 이상 직접 입력해 주세요.' };
+  }
+  if (parsedYears > 10) {
+    return { ok: false, msg: '계약 기간은 최대 10년까지 입력할 수 있습니다.' };
+  }
+  if (!Number.isFinite(parsedAnnual) || parsedAnnual < 3000) {
+    return { ok: false, msg: '연봉은 최소 3천만 원 이상 입력해 주세요.' };
+  }
+
   const fair = estimateFairSalary(p, { isFAMarket: true, benchmark: league.getSalaryBenchmark() });
   // #17 선수들은 웬만하면 FA 시장 진출 선호 — 진짜 역대급 오버페이(1.45x 이상)가 아니면 거의 거절!
   const affectionBonus = ((p.affection || 60) - 65) * 0.004;
   const loyaltyBonus = p.valueType === 'LOYALTY' ? 0.07 : -0.06;
-  const requiredAnnual = fair * (1.46 - affectionBonus - loyaltyBonus);
+  // 장기 보장 기간(5년+)이면 연봉 요구선 소폭 완화, 초장기 노장/단기 계약은 보정
+  const termAdj = parsedYears >= 6 ? -0.04 : parsedYears === 5 ? -0.02 : parsedYears === 2 ? 0.08 : 0;
+  const requiredAnnual = Math.max(5000, Math.round((fair * (1.46 - affectionBonus - loyaltyBonus + termAdj)) / 1000) * 1000);
+  const minReqYears = p.age >= 32 ? 2 : 3;
 
-  if (annualSalary >= requiredAnnual && years >= 3) {
-    p.salary = annualSalary;
-    p.contractYears = years;
+  if (parsedAnnual >= requiredAnnual && parsedYears >= minReqYears) {
+    const startYear = league.year + 1;
+    // 이번 시즌 연봉·계약기간은 그대로 유지하고, 다음 시즌부터 새 다년계약 적용!
+    p.pendingExtension = {
+      startYear,
+      years: parsedYears,
+      annualSalary: parsedAnnual,
+      signedYear: league.year
+    };
+    p.preFACooldownGames = 0;
     p.affection = clamp((p.affection || 60) + 12, 0, 100);
-    const total = annualSalary * years;
-    league.recordContractHigh(p, annualSalary, total);
-    league.addNews(`[비FA 다년계약] ${league.getTeam(league.userTeamId).fullName}, ${p.name}과 ${years}년 총액 ${(total / 10000).toFixed(1)}억 원 사전 연장계약!`, 'gold');
-    return { ok: true, msg: `${p.name} 선수가 FA 시장에 나가지 않고 ${years}년 총액 ${(total / 10000).toFixed(1)}억 원에 연장 계약을 체결했습니다!` };
+    const total = parsedAnnual * parsedYears;
+    league.recordContractHigh(p, parsedAnnual, total);
+    league.addNews(`[비FA 다년계약] ${league.getTeam(league.userTeamId).fullName}, ${p.name}과 ${startYear}시즌부터 ${parsedYears}년 총액 ${(total / 10000).toFixed(1)}억 원 연장계약 체결!`, 'gold');
+    return {
+      ok: true,
+      msg: `${p.name} 선수와 비FA 다년계약을 체결했습니다!\n(${startYear}시즌부터 ${parsedYears}년 · 연 ${(parsedAnnual / 10000).toFixed(1)}억 / 총 ${(total / 10000).toFixed(1)}억 적용)`
+    };
   }
+
+  // 협상 결렬 시 팀 애정도 -5 & 50경기 재제안 쿨다운 적용!
+  p.affection = clamp((p.affection || 60) - 5, 0, 100);
+  p.preFACooldownGames = 50;
   return {
     ok: false,
-    msg: `${p.name}: "FA 시장에서 제 가치를 평가받고 싶습니다." (연 ${(requiredAnnual / 10000).toFixed(1)}억 이상·3년+ 조건 또는 높은 팀 애정도 필요)`
+    msg: `${p.name}: "FA 시장에서 제 가치를 평가받고 싶습니다."\n(${minReqYears}년 이상 · 연 ${(requiredAnnual / 10000).toFixed(1)}억 이상 조건 필요 · 애정도 -5)`
   };
 }
 
@@ -3853,11 +3940,11 @@ export function finalizeAcceptedTrade(league, negId, acceptCounter = false) {
   const pNames = [];
   for (const p of userPlayersValid) {
     snapshotTradeSplit(p, p.teamId);
-    p.teamId = neg.partnerId; p.oneClubYears = 0; p.tradeRequested = false; uNames.push(p.name);
+    p.teamId = neg.partnerId; p.oneClubYears = 0; p.tradeRequested = false; p.preFACooldownGames = 0; uNames.push(p.name);
   }
   for (const p of [...partnerPlayersValid, ...thirdPlayersValid]) {
     snapshotTradeSplit(p, p.teamId);
-    p.teamId = league.userTeamId; p.oneClubYears = 0; p.tradeRequested = false; pNames.push(p.name);
+    p.teamId = league.userTeamId; p.oneClubYears = 0; p.tradeRequested = false; p.preFACooldownGames = 0; pNames.push(p.name);
   }
   for (const pk of finalUserPicks) league.transferDraftPick?.(league.userTeamId, pk, neg.partnerId);
   for (const pk of neg.partnerPicks || []) league.transferDraftPick?.(neg.partnerId, pk, league.userTeamId);
@@ -4303,12 +4390,14 @@ export function resolveIncomingAITradeOffer(league, offerId, accept) {
     p.teamId = offer.partnerId;
     p.oneClubYears = 0;
     p.tradeRequested = false;
+    p.preFACooldownGames = 0;
   }
   for (const p of pPlayers) {
     recordMidSeasonTradeSplit(league, p, offer.partnerId);
     p.teamId = league.userTeamId;
     p.oneClubYears = 0;
     p.tradeRequested = false;
+    p.preFACooldownGames = 0;
   }
   for (const pk of offer.partnerPicks || []) league.transferDraftPick?.(offer.partnerId, pk, league.userTeamId);
   league.trimTeamToRosterLimit?.(offer.partnerId);

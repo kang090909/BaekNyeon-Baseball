@@ -1125,6 +1125,13 @@ export class League {
       t.w = 0; t.l = 0; t.d = 0; t.rs = 0; t.ra = 0; t.recent = []; t.streak = 0;
     }
     for (const p of this.players) {
+      if (p.pendingExtension && p.pendingExtension.startYear <= this.year) {
+        const ext = p.pendingExtension;
+        p.salary = ext.annualSalary;
+        p.contractYears = ext.years;
+        p.preFAExtendedYear = ext.signedYear || (this.year - 1);
+        p.pendingExtension = null;
+      }
       p.stats = createEmptyStats(this.year, p.teamId);
       p.fatigue = 0; p.injuryDays = 0; p.injuryNote = '';
       p.lastStartDay = -10;
@@ -1431,6 +1438,9 @@ export class League {
     }
 
     for (const p of this.players) {
+      if ((p.preFACooldownGames || 0) > 0) {
+        p.preFACooldownGames = Math.max(0, p.preFACooldownGames - 1);
+      }
       if (p.fatigue > 0) {
         const hlth = p.ratings?.health || 60;
         const recov = p.pos === 'SP'
@@ -3586,6 +3596,8 @@ export class League {
 
     const list = [];
     for (const { p } of allDom) {
+      // 비FA 다년 연장계약이 확정된 선수는 FA 예정에서 제외!
+      if (p.pendingExtension) continue;
       // 실제 KBO 4년 FA 재자격 쿨타임 적용
       const faCooldownOk = (p.faCount || 0) === 0 || (this.year - (p.lastFaYear || p.faSignedYear || 0)) >= 4;
       if (!faCooldownOk) continue;
@@ -3773,6 +3785,60 @@ export class League {
   }
 
   // --- Records, Max Contracts & Top 100 Query Engine ---
+  // 역대 트레이드에서 교환된 지명권(1R/2R/3R)으로 실제 지명된 선수 조회 (신규 직접 기록 + 기존 세이브 소급 매칭)
+  resolveTradePickPlayer(tr, sd, pk) {
+    if (!tr || !sd || !pk) return null;
+    if (sd.pickPlayers?.[pk]?.id) {
+      const saved = sd.pickPlayers[pk];
+      if (this.getPlayer(saved.id)) return saved;
+    }
+    const roundNum = pk === '1R' ? 1 : pk === '2R' ? 2 : pk === '3R' ? 3 : 0;
+    if (!roundNum || !sd.teamId) return null;
+    const targetYear = tr.draftTargetYear || ((tr.year || 2026) + 1);
+    const draftOccurred = this.year >= targetYear
+      || (this.phase === 'OFFSEASON' && (this.year + 1) === targetYear && (this.offseason?.draft?.history?.length || 0) > 0);
+    if (!draftOccurred) return null;
+
+    const sides = tr.sides || [];
+    const origTeamId = sides[0] === sd ? sides[1]?.teamId : (sides[1] === sd ? sides[0]?.teamId : null);
+    const allPool = [...(this.players || []), ...(this.careerArchive || [])];
+    const teamShort = this.getTeam(sd.teamId)?.short || sd.teamShort || '';
+    const matches = allPool.filter((p) => {
+      if (!p || Number(p.draftYear) !== targetYear) return false;
+      const rOk = Number(p.draftRound) === roundNum || String(p.entryPath || '').includes(`${roundNum}라운드`);
+      if (!rOk) return false;
+      if (p.draftTeamId) return p.draftTeamId === sd.teamId;
+      return teamShort && String(p.entryPath || '').includes(`(${teamShort})`);
+    });
+    if (matches.length === 0) return null;
+
+    let chosen = null;
+    if (origTeamId) {
+      chosen = matches.find((p) => p.draftOrigTeamId === origTeamId) || null;
+    }
+    if (!chosen && matches.length === 1) {
+      chosen = matches[0];
+    } else if (!chosen && matches.length > 1) {
+      // 같은 라운드에 여러 픽(자기 픽 + 트레이드 픽)을 뽑은 기존 세이브: 트레이드 순번 기준 안정적 매칭
+      const getPickNo = (p) => {
+        const m = String(p.entryPath || '').match(/(\d+)순위/);
+        return m ? Number(m[1]) : 999;
+      };
+      const sorted = matches.slice().sort((a, b) => getPickNo(a) - getPickNo(b));
+      const sameRoundTrades = (this.tradeHistory || []).filter((other) => {
+        const oYr = other?.draftTargetYear || ((other?.year || 2026) + 1);
+        if (oYr !== targetYear) return false;
+        return (other.sides || []).some((os) => os?.teamId === sd.teamId && (os.picks || []).includes(pk));
+      });
+      const idxInTrades = Math.max(0, sameRoundTrades.indexOf(tr));
+      // 자기 픽을 보유 중이면 0번이 아닌 뒤쪽 슬롯 또는 순번 매칭
+      const pickIdx = Math.min(sorted.length - 1, idxInTrades);
+      chosen = sorted[pickIdx] || sorted[0];
+    }
+    if (!chosen) return null;
+    return { id: chosen.id, name: chosen.name, pos: chosen.pos, draftYear: targetYear, round: roundNum };
+  }
+
   recordTradeHistory({ isAIOnly = false, sides = [] } = {}) {
     this.tradeHistory = this.tradeHistory || [];
     const teamIds = [...new Set(sides.map((s) => s.teamId).filter(Boolean))];
@@ -3922,6 +3988,7 @@ export class League {
     for (const tr of this.tradeHistory || []) {
       for (const sd of tr?.sides || []) {
         for (const rp of sd?.received || []) add(rp?.id);
+        for (const pp of Object.values(sd?.pickPlayers || {})) add(pp?.id);
       }
     }
 
@@ -4043,6 +4110,9 @@ export class League {
       originCountry: p.originCountry || '한국',
       ethnicity: p.ethnicity || null,
       draftYear: p.draftYear,
+      draftRound: p.draftRound || null,
+      draftTeamId: p.draftTeamId || null,
+      draftOrigTeamId: p.draftOrigTeamId || null,
       retiredYear: p.retiredYear || this.year,
       hofYear: p.hofYear || null,
       entryPath: p.entryPath,
