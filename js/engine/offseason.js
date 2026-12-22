@@ -2466,33 +2466,34 @@ function stepSecondDraftCursor(sd) {
 
 export function prepareRookieDraft(league) {
   // #17 신인 드래프트 픽 순서: 직전 시즌 구단 순위 역순서 (10위 → 1위)
+  league.reconcileDraftPickOwnership?.();
   const prevStandingsIds = (league.prevSeasonStandingsOrder && league.prevSeasonStandingsOrder.length === league.teams.length)
     ? league.prevSeasonStandingsOrder
     : league.getStandings().map((t) => t.id);
-  let round1Order = prevStandingsIds.slice().reverse();
+  const baseNormalOrder = prevStandingsIds.slice().reverse();
+  const baseRound1Order = baseNormalOrder.slice();
 
   // Apply 3rd consecutive Salary Cap Violation Penalty: drop 1st-round pick by 9 spots!
   const penalties = league.draftPickPenalties || {};
   for (const [tid, drop] of Object.entries(penalties)) {
-    const idx = round1Order.indexOf(tid);
+    const idx = baseRound1Order.indexOf(tid);
     if (idx >= 0) {
-      round1Order.splice(idx, 1);
-      const newIdx = Math.min(round1Order.length, idx + drop);
-      round1Order.splice(newIdx, 0, tid);
+      baseRound1Order.splice(idx, 1);
+      const newIdx = Math.min(baseRound1Order.length, idx + drop);
+      baseRound1Order.splice(newIdx, 0, tid);
     }
   }
-  const normalOrder = prevStandingsIds.slice().reverse();
-  // 트레이드로 양도된 1R/2R/3R 드래프트 지명권 소유권 반영!
+  const normalOrder = baseNormalOrder.slice();
+  // 트레이드로 양도된 1R/2R/3R 드래프트 지명권 소유권 반영! (소유권 초기화는 드래프트 완료 시 수행)
   const mapOwner = (orderArr, pk) => orderArr.map((tid) => (league.getDraftPickOwner ? league.getDraftPickOwner(tid, pk) : tid));
   const roundOrders = [
-    mapOwner(round1Order, '1R'),
-    mapOwner(normalOrder, '2R'),
-    mapOwner(normalOrder, '3R'),
-    normalOrder.slice(),
-    normalOrder.slice()
+    mapOwner(baseRound1Order, '1R'),
+    mapOwner(baseNormalOrder, '2R'),
+    mapOwner(baseNormalOrder, '3R'),
+    baseNormalOrder.slice(),
+    baseNormalOrder.slice()
   ];
-  round1Order = roundOrders[0];
-  league.resetDraftPickOwnership?.();
+  const round1Order = roundOrders[0];
 
   // Update overseas Korean pool -> get U-turn returnees for this draft!
   const uTurners = updateOverseasKoreansOffseason(league);
@@ -2581,10 +2582,14 @@ export function prepareRookieDraft(league) {
     rounds: 5,
     currentRound: 1,
     currentPickIndex: 0,
+    baseRound1Order,
+    baseNormalOrder,
     round1Order,
     normalOrder,
     roundOrders,
     order: round1Order,
+    ownershipCleared: false,
+    tradedPicksSynced: true,
     pool: prospects,
     history: [],
     defectors,
@@ -2664,6 +2669,10 @@ export function finalizeDraftPick(league, teamId, player) {
     d.currentRound += 1;
     if (d.currentRound > d.rounds) {
       d.completed = true;
+      if (league.phase === 'OFFSEASON' && !d.ownershipCleared) {
+        league.resetDraftPickOwnership?.();
+        d.ownershipCleared = true;
+      }
       // #14 미지명 육성선수는 드래프트 탈락자이므로 대부분 낮은 등급/오버롤(D·C, 42~51)로 현실화! (극히 드문 원석만 B)
       league.undraftedPool = d.pool.slice(0, 20).map((up) => {
         if (!league.rng.chance(0.04)) {
@@ -2676,6 +2685,8 @@ export function finalizeDraftPick(league, teamId, player) {
         return up;
       });
       d.pool = [];
+    } else {
+      d.order = d.roundOrders?.[d.currentRound - 1] || (d.currentRound === 1 ? d.round1Order : d.normalOrder);
     }
   }
 }

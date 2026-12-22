@@ -171,6 +171,10 @@ export class League {
     if (!this.incomingTradeOffers) this.incomingTradeOffers = [];
     if (!this.tradeHistory) this.tradeHistory = [];
     if (!this.draftPickOwnership || typeof this.draftPickOwnership !== 'object') this.draftPickOwnership = {};
+    this.reconcileDraftPickOwnership();
+    if (this.phase === 'OFFSEASON' && this.offseason?.draft && !this.offseason.draft.completed) {
+      this.syncActiveRookieDraftOrders();
+    }
     if (!this.capViolations) this.capViolations = {};
     if (!this.larryBirdByTeam) this.larryBirdByTeam = {};
     if (!this.captainsByTeam) this.captainsByTeam = {};
@@ -769,8 +773,11 @@ export class League {
     prepareRookieDraft(this);
     const d = this.offseason.draft;
     d.order = this.rng.shuffle(this.teams.map((t) => t.id));
+    d.baseRound1Order = [...d.order];
+    d.baseNormalOrder = [...d.order];
     d.round1Order = [...d.order];
     d.normalOrder = [...d.order];
+    d.roundOrders = [d.order.slice(), d.order.slice(), d.order.slice(), d.order.slice(), d.order.slice()];
     for (const p of d.pool) {
       p.isTrueRookie = true;
       p.isInauguralMember = false;
@@ -2644,6 +2651,10 @@ export class League {
     if (currentPhaseId === 'DRAFT' && this.offseason.draft && !this.offseason.draft.completed) {
       this.autoCompleteDraft();
     }
+    if (currentPhaseId === 'DRAFT' && this.offseason.draft && !this.offseason.draft.ownershipCleared) {
+      this.resetDraftPickOwnership();
+      this.offseason.draft.ownershipCleared = true;
+    }
     if (currentPhaseId === 'FA_MARKET') {
       if (this.offseason.preFAReSignList?.length) releasePreFAReSignToMarket(this, null);
       if (this.offseason.pendingFAComp) resolveFACompensationPick(this);
@@ -3350,9 +3361,13 @@ export class League {
       if (teamId === this.userTeamId) this.trimTeamToRosterLimit(teamId, chosen.id);
     }
     d.completed = true;
+    if (this.phase === 'OFFSEASON' && !d.ownershipCleared) {
+      this.resetDraftPickOwnership();
+      d.ownershipCleared = true;
+    }
   }
 
-  // 드래프트 지명권 보유 여부 및 양도 관리 (1R / 2R / 3R 중복 트레이드 방지 + 실제 드래프트 반영!)
+  // 드래프트 지명권 보유 여부 및 양도 관리 (1R / 2R / 3R 중복 트레이드 방지 + 실제 드래프트 실시간 반영!)
   getDraftPickOwner(origTeamId, pk) {
     if (!origTeamId || !pk) return origTeamId;
     return this.draftPickOwnership?.[origTeamId]?.[pk] || origTeamId;
@@ -3360,7 +3375,22 @@ export class League {
 
   hasOwnDraftPick(teamId, pk) {
     if (!teamId || !pk) return false;
-    return this.getDraftPickOwner(teamId, pk) === teamId;
+    if (this.getDraftPickOwner(teamId, pk) !== teamId) return false;
+    // 신인 드래프트 진행 중 이미 지명이 끝난 슬롯은 중복 트레이드 불가
+    const d = this.phase === 'OFFSEASON' ? this.offseason?.draft : null;
+    if (d && !d.completed) {
+      const pkRound = pk === '1R' ? 1 : pk === '2R' ? 2 : pk === '3R' ? 3 : 0;
+      if (pkRound > 0) {
+        const baseOrd = pkRound === 1
+          ? (d.baseRound1Order || d.normalOrder || [])
+          : (d.baseNormalOrder || d.normalOrder || []);
+        const origIdx = baseOrd.indexOf(teamId);
+        if (d.currentRound > pkRound || (d.currentRound === pkRound && origIdx >= 0 && origIdx < (d.currentPickIndex || 0))) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   transferDraftPick(origTeamId, pk, newOwnerTeamId) {
@@ -3368,10 +3398,114 @@ export class League {
     this.draftPickOwnership = this.draftPickOwnership || {};
     this.draftPickOwnership[origTeamId] = this.draftPickOwnership[origTeamId] || {};
     this.draftPickOwnership[origTeamId][pk] = newOwnerTeamId;
+    // 신인 드래프트 대기/진행 중 체결된 트레이드 지명권도 현재 드래프트 순번에 즉시 반영!
+    if (this.phase === 'OFFSEASON' && this.offseason?.draft && !this.offseason.draft.completed) {
+      this.syncActiveRookieDraftOrders();
+    }
   }
 
   resetDraftPickOwnership() {
     this.draftPickOwnership = {};
+  }
+
+  // tradeHistory 기반으로 현재 드래프트 주기의 양도 지명권 자동 복원 (기존 세이브·구버전 트레이드 호환)
+  reconcileDraftPickOwnership() {
+    if (this.phase === 'OFFSEASON' && this.offseason?.draft?.completed) return;
+    const targetDraftYear = (this.year || 2026) + 1;
+    const validPicks = new Set(['1R', '2R', '3R']);
+    const reconstructed = {};
+    const chronological = [...(this.tradeHistory || [])].reverse();
+    for (const tr of chronological) {
+      if (!tr || !Array.isArray(tr.sides) || tr.sides.length < 2) continue;
+      const matchesCycle = tr.draftTargetYear
+        ? tr.draftTargetYear === targetDraftYear
+        : tr.year === this.year;
+      if (!matchesCycle) continue;
+      const s0 = tr.sides[0];
+      const s1 = tr.sides[1];
+      if (!s0?.teamId || !s1?.teamId) continue;
+      for (const pk of s0.picks || []) {
+        if (!validPicks.has(pk)) continue;
+        reconstructed[s1.teamId] = reconstructed[s1.teamId] || {};
+        reconstructed[s1.teamId][pk] = s0.teamId;
+      }
+      for (const pk of s1.picks || []) {
+        if (!validPicks.has(pk)) continue;
+        reconstructed[s0.teamId] = reconstructed[s0.teamId] || {};
+        reconstructed[s0.teamId][pk] = s1.teamId;
+      }
+    }
+    for (const [origTid, pkMap] of Object.entries(this.draftPickOwnership || {})) {
+      if (!pkMap || typeof pkMap !== 'object') continue;
+      reconstructed[origTid] = reconstructed[origTid] || {};
+      for (const [pk, ownerTid] of Object.entries(pkMap)) {
+        if (validPicks.has(pk) && ownerTid) {
+          reconstructed[origTid][pk] = ownerTid;
+        }
+      }
+    }
+    this.draftPickOwnership = reconstructed;
+  }
+
+  // 대기/진행 중인 신인 드래프트의 미지명 슬롯을 최신 지명권 소유권에 맞춰 실시간 재동기화
+  syncActiveRookieDraftOrders() {
+    const d = this.phase === 'OFFSEASON' ? this.offseason?.draft : null;
+    if (!d || d.completed) return;
+    const teamCount = this.teams?.length || 10;
+    const baseNormalOrder = (Array.isArray(d.baseNormalOrder) && d.baseNormalOrder.length === teamCount)
+      ? d.baseNormalOrder.slice()
+      : (Array.isArray(d.normalOrder) && d.normalOrder.length === teamCount)
+        ? d.normalOrder.slice()
+        : ((this.prevSeasonStandingsOrder && this.prevSeasonStandingsOrder.length === teamCount)
+            ? this.prevSeasonStandingsOrder.slice().reverse()
+            : this.getStandings().map((t) => t.id).reverse());
+
+    let baseRound1Order;
+    if (Array.isArray(d.baseRound1Order) && d.baseRound1Order.length === teamCount) {
+      baseRound1Order = d.baseRound1Order.slice();
+    } else {
+      baseRound1Order = baseNormalOrder.slice();
+      const penalties = this.draftPickPenalties || {};
+      for (const [tid, drop] of Object.entries(penalties)) {
+        const idx = baseRound1Order.indexOf(tid);
+        if (idx >= 0) {
+          baseRound1Order.splice(idx, 1);
+          const newIdx = Math.min(baseRound1Order.length, idx + drop);
+          baseRound1Order.splice(newIdx, 0, tid);
+        }
+      }
+    }
+
+    const mapOwner = (arr, pk) => arr.map((tid) => this.getDraftPickOwner(tid, pk));
+    const computedOrders = [
+      mapOwner(baseRound1Order, '1R'),
+      mapOwner(baseNormalOrder, '2R'),
+      mapOwner(baseNormalOrder, '3R'),
+      baseNormalOrder.slice(),
+      baseNormalOrder.slice()
+    ];
+
+    const doneSlots = Math.max(
+      d.history?.length || 0,
+      ((d.currentRound || 1) - 1) * teamCount + (d.currentPickIndex || 0)
+    );
+    const mergedRoundOrders = computedOrders.map((roundArr, rIdx) =>
+      roundArr.map((mappedTid, pIdx) => {
+        const slot = rIdx * teamCount + pIdx;
+        if (slot < doneSlots) {
+          return d.history?.[slot]?.teamId || d.roundOrders?.[rIdx]?.[pIdx] || mappedTid;
+        }
+        return mappedTid;
+      })
+    );
+
+    d.baseRound1Order = baseRound1Order;
+    d.baseNormalOrder = baseNormalOrder;
+    d.normalOrder = baseNormalOrder;
+    d.roundOrders = mergedRoundOrders;
+    d.round1Order = mergedRoundOrders[0];
+    d.order = mergedRoundOrders[(d.currentRound || 1) - 1] || mergedRoundOrders[0];
+    d.tradedPicksSynced = true;
   }
 
   extendPreFAPlayer(playerId, years, annualSalary) { return attemptPreFAExtension(this, playerId, years, annualSalary); }
@@ -3642,11 +3776,15 @@ export class League {
   recordTradeHistory({ isAIOnly = false, sides = [] } = {}) {
     this.tradeHistory = this.tradeHistory || [];
     const teamIds = [...new Set(sides.map((s) => s.teamId).filter(Boolean))];
+    const draftTargetYear = (this.phase === 'OFFSEASON' && this.offseason?.draft?.completed)
+      ? (this.year + 2)
+      : (this.year + 1);
     this.tradeHistory.unshift({
       id: this.nextId('TRH'),
       year: this.year,
       day: this.currentDay || 0,
       phase: this.phase,
+      draftTargetYear,
       isAIOnly: Boolean(isAIOnly),
       teamIds,
       sides

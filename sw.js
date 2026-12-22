@@ -1,4 +1,4 @@
-const CACHE_NAME = 'baeknyeon-baseball-v74';
+const CACHE_NAME = 'baeknyeon-baseball-v76';
 const ASSETS = [
   './',
   './index.html',

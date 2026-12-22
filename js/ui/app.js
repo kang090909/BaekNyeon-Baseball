@@ -12,7 +12,7 @@ import { renderLeagueView } from './views/leagueView.js';
 import { renderHistoryView, renderBingoSearchResultsHtml } from './views/historyView.js';
 import { renderPlayerModal } from './views/playerModal.js';
 
-const CACHE_VERSION = 'baeknyeon-baseball-v74';
+const CACHE_VERSION = 'baeknyeon-baseball-v76';
 
 const uiState = {
   tab: 'match',
@@ -145,7 +145,7 @@ if ('serviceWorker' in navigator) {
     window.location.reload();
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js?v=74').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=76').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   });
@@ -2255,7 +2255,9 @@ function handleImportSave(e) {
       if (!parsed.teams || !parsed.players || !parsed.year) throw new Error('올바른 세이브 파일이 아닙니다.');
       stopSimulation(true);
       league = new League(parsed);
-      uiState.tab = 'match'; uiState.inMatchScreen = false; uiState.lastScreenGame = null; uiState.stoveRosterPeek = false;
+      uiState.tab = league.phase === 'OFFSEASON' ? 'front' : 'match';
+      if (league.phase === 'OFFSEASON') uiState.frontSub = 'offseason';
+      uiState.inMatchScreen = false; uiState.lastScreenGame = null; uiState.stoveRosterPeek = false;
       uiState.bingoPuzzle = null; uiState.bingoCellIdx = null; uiState.bingoQuery = '';
       clearAllModals();
       elMain.scrollTop = 0;
@@ -2264,6 +2266,7 @@ function handleImportSave(e) {
       showToast(savedOk
         ? `${league.year}년 세이브 파일을 불러오고 안전하게 저장했습니다!`
         : `${league.year}년 세이브 파일을 불러왔습니다. (저장 공간 확인 필요)`);
+      resumeLiveDraftIfNeeded();
     } catch (err) { showToast(`불러오기 실패: ${err.message}`); }
   };
   reader.readAsText(file);
@@ -2373,7 +2376,7 @@ document.addEventListener('click', (e) => {
       league.offseason.draft.started = true;
       saveAndRender();
       const d = league.offseason.draft;
-      const activeOrder = d ? (d.currentRound === 1 ? d.round1Order : d.normalOrder) : [];
+      const activeOrder = d ? (d.roundOrders?.[d.currentRound - 1] || (d.currentRound === 1 ? d.round1Order : d.normalOrder)) : [];
       if (d && !d.completed && activeOrder[d.currentPickIndex] !== league.userTeamId) startLiveDraftAI('ROOKIE');
       return;
     }
@@ -2458,7 +2461,7 @@ document.addEventListener('click', (e) => {
       showToast(r.ok ? `${r.player.name}(${r.player.pos}) 지명! (오버롤 ${calcOVR(r.player)} · 잠재력 ${r.player.potentialTier})` : r.msg);
       saveAndRender();
       const d = league.offseason.draft;
-      const activeOrder = d ? (d.currentRound === 1 ? d.round1Order : d.normalOrder) : [];
+      const activeOrder = d ? (d.roundOrders?.[d.currentRound - 1] || (d.currentRound === 1 ? d.round1Order : d.normalOrder)) : [];
       if (r.ok && d && !d.completed && activeOrder[d.currentPickIndex] !== league.userTeamId) startLiveDraftAI('ROOKIE');
       return;
     }
@@ -3349,7 +3352,7 @@ document.addEventListener('click', (e) => {
     showToast(r.ok ? `${r.player.name}(${r.player.pos}) 지명! (오버롤 ${calcOVR(r.player)} · 잠재력 ${r.player.potentialTier})` : r.msg);
     saveAndRender();
     const d = league.offseason.draft;
-    const activeOrder = d ? (d.currentRound === 1 ? d.round1Order : d.normalOrder) : [];
+    const activeOrder = d ? (d.roundOrders?.[d.currentRound - 1] || (d.currentRound === 1 ? d.round1Order : d.normalOrder)) : [];
     if (r.ok && d && !d.completed && activeOrder[d.currentPickIndex] !== league.userTeamId) startLiveDraftAI('ROOKIE');
     return;
   }
@@ -3668,13 +3671,32 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden' && league) league.saveToLocal();
 });
 
+function resumeLiveDraftIfNeeded() {
+  if (!league) return;
+  if (league.phase === 'INAUGURAL_DRAFT' && league.inauguralDraft?.started && league._getInauguralTurnTeamId() !== league.userTeamId) {
+    startLiveDraftAI('INAUGURAL');
+  } else if (league.phase === 'INAUGURAL_ROOKIE_DRAFT' && league.inauguralRookieDraft?.started && league.inauguralRookieDraft.order[league.inauguralRookieDraft.currentPickIndex] !== league.userTeamId) {
+    startLiveDraftAI('INAUGURAL_ROOKIE');
+  } else if (league.phase === 'OFFSEASON') {
+    const stepId = OFFSEASON_PHASES[league.offseasonStep]?.id;
+    if (stepId === 'DRAFT') {
+      const d = league.offseason?.draft;
+      const activeOrder = d ? (d.roundOrders?.[d.currentRound - 1] || (d.currentRound === 1 ? d.round1Order : d.normalOrder)) : [];
+      if (d?.started && !d.completed && activeOrder[d.currentPickIndex] !== league.userTeamId) {
+        startLiveDraftAI('ROOKIE');
+      }
+    } else if (stepId === 'SECOND_DRAFT') {
+      const sd = league.offseason?.secondDraft;
+      if (sd?.started && !sd.completed && sd.order[sd.currentPickIndex] !== league.userTeamId) {
+        startLiveDraftAI('SECOND');
+      }
+    }
+  }
+}
+
 async function bootApp() {
   league = await League.loadFromStorageAsync();
   render();
-  if (league?.phase === 'INAUGURAL_DRAFT' && league.inauguralDraft?.started && league._getInauguralTurnTeamId() !== league.userTeamId) {
-    startLiveDraftAI('INAUGURAL');
-  } else if (league?.phase === 'INAUGURAL_ROOKIE_DRAFT' && league.inauguralRookieDraft?.started && league.inauguralRookieDraft.order[league.inauguralRookieDraft.currentPickIndex] !== league.userTeamId) {
-    startLiveDraftAI('INAUGURAL_ROOKIE');
-  }
+  resumeLiveDraftIfNeeded();
 }
 bootApp();

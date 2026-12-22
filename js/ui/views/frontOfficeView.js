@@ -1149,12 +1149,15 @@ export function renderOffseasonHub(league, uiState, simRuntime) {
     if (d) {
       for (let r = 1; r <= totalRounds; r++) {
         const ord = d.roundOrders?.[r - 1] || (r === 1 ? d.round1Order : d.normalOrder);
+        const baseOrd = r === 1 ? (d.baseRound1Order || d.normalOrder) : (d.baseNormalOrder || d.normalOrder);
         (ord || []).forEach((tid, idx) => {
           if (tid !== league.userTeamId) return;
           const ov = (r - 1) * 10 + idx + 1;
           const done = d.completed || r < d.currentRound || (r === d.currentRound && idx < d.currentPickIndex);
           const now = !d.completed && r === d.currentRound && idx === d.currentPickIndex;
-          myDraftSchedule.push({ round: r, idx: idx + 1, overall: ov, done, now });
+          const origTid = baseOrd?.[idx];
+          const fromShort = (origTid && origTid !== league.userTeamId) ? (league.getTeam(origTid)?.short || '') : '';
+          myDraftSchedule.push({ round: r, idx: idx + 1, overall: ov, done, now, fromShort });
         });
       }
     }
@@ -1174,7 +1177,7 @@ export function renderOffseasonHub(league, uiState, simRuntime) {
         ${myDraftSchedule.length > 0 ? `
           <div class="row mb-6" style="gap:4px;flex-wrap:wrap;align-items:center">
             <span class="fs-11 text-sub fw-700">내 지명권:</span>
-            ${myDraftSchedule.map((pk) => `<span class="tag ${pk.now ? 'gold' : pk.done ? '' : 'blue'}" style="${pk.done ? 'opacity:0.45;text-decoration:line-through' : ''}">${pk.round}R #${pk.overall}</span>`).join('')}
+            ${myDraftSchedule.map((pk) => `<span class="tag ${pk.now ? 'gold' : pk.done ? '' : 'blue'}" style="${pk.done ? 'opacity:0.45;text-decoration:line-through' : ''}">${pk.round}R #${pk.overall}${pk.fromShort ? `(${esc(pk.fromShort)})` : ''}</span>`).join('')}
           </div>
         ` : ''}
         ${d?.defectors?.length ? `<div class="fs-11 text-red mb-6">✈️ 해외 직행 이탈: ${d.defectors.map((x) => x.id ? `<span class="link-name clickable" data-action="open-player" data-id="${x.id}">${esc(x.name)}</span>(${x.pos}→${x.target})` : `${esc(x.name)}(${x.pos}→${x.target})`).join(', ')}</div>` : ''}
@@ -2034,6 +2037,19 @@ function renderTradeCenter(league, uiState) {
           }).join('')}
         </div>
       </div>
+      ${(() => {
+        const acquired = [];
+        for (const [origTid, pkMap] of Object.entries(league.draftPickOwnership || {})) {
+          if (origTid === league.userTeamId || !pkMap) continue;
+          const origShort = league.getTeam(origTid)?.short || origTid;
+          for (const pk of ['1R', '2R', '3R']) {
+            if (pkMap[pk] === league.userTeamId) acquired.push(`${origShort} ${pk}`);
+          }
+        }
+        return acquired.length > 0
+          ? `<div class="fs-11 text-gold mb-6">획득한 타구단 지명권: <b>${esc(acquired.join(', '))}</b></div>`
+          : '';
+      })()}
       <div class="row-between fs-11 mb-6">
         <span>상대 지명권 요청:</span>
         <div class="row" style="gap:4px">
