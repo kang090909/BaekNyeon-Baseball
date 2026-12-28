@@ -64,6 +64,7 @@ import {
   advanceDraftToUserTurn,
   stepSingleRookieDraftAI,
   finalizeDraftPick,
+  processAIUndraftedSignings,
   attemptPreFAExtension,
   attemptUserPreFAReSign,
   releasePreFAReSignToMarket,
@@ -142,13 +143,30 @@ export class League {
     }
     if (this.foreignSignCooldownDays === undefined) this.foreignSignCooldownDays = 0;
     if (this.asiaSignCooldownDays === undefined) this.asiaSignCooldownDays = 0;
-    if (this.phase === 'REGULAR' && (this.currentDay || 0) === 0) {
-      this.foreignSignCooldownDays = 0;
-      this.asiaSignCooldownDays = 0;
-    }
     if (!this.teamSeasonHistory) this.teamSeasonHistory = {};
     if (!this.seasonMilestonesAnnounced) this.seasonMilestonesAnnounced = {};
     if (!this.overseasKoreans) this.overseasKoreans = createInitialOverseasKoreans(this.rng, (p) => this.nextId(p), this.year);
+    if (!this.overseasForeigners) this.overseasForeigners = [];
+    if (!this.hofEvaluatedIds) this.hofEvaluatedIds = [];
+    // 구 세이브의 해외 진출 외국인(players에 retired=true로 남아있던 선수)을 overseasForeigners로 이전해 해외 성적 누적/자연 은퇴 지원!
+    const movedForeignIds = new Set();
+    for (const p of this.players || []) {
+      if (p && (p.isForeign || p.isAsiaQuarter) && p.leftForHigherLeague && !p.teamId) {
+        movedForeignIds.add(p.id);
+        p.originLeague = p.originLeague || p.leftForHigherLeague;
+        p.stats = createEmptyStats(this.year, null);
+        if ((p.age || 30) <= 37) {
+          p.retired = false;
+          if (!this.overseasForeigners.some((x) => x.id === p.id)) this.overseasForeigners.push(p);
+        } else {
+          p.retired = true;
+          this.recordCareerArchive?.(p);
+        }
+      }
+    }
+    if (movedForeignIds.size > 0) {
+      this.players = this.players.filter((p) => !movedForeignIds.has(p.id));
+    }
     if (!this.worldNationalPlayers) this.worldNationalPlayers = {};
     if (!this.retiredWorldPlayers) this.retiredWorldPlayers = {};
     if (!this.deferredTournaments) this.deferredTournaments = [];
@@ -238,6 +256,51 @@ export class League {
     if ((this.awardUtilityMigrationVersion || 0) < 3) {
       auditAndBackfillHistoricalUtilityAwards(this);
     }
+
+    // 기존 세이브의 승계주자실점률(irs > ir / >100%) 및 중복 연도 히스토리·최고연봉/총액 버그 자동 정화!
+    const sanitizePitchBucket = (st) => {
+      if (!st || typeof st !== 'object') return;
+      if (typeof st.ir === 'number' && typeof st.irs === 'number' && st.irs > st.ir) {
+        st.irs = Math.max(0, st.ir);
+      }
+      if (typeof st.irsPct === 'number' && (st.irsPct > 100 || st.irsPct < 0 || !Number.isFinite(st.irsPct))) {
+        const ir = Math.max(0, Number(st.ir || 0));
+        const irs = Math.min(ir, Math.max(0, Number(st.irs || 0)));
+        st.irsPct = ir > 0 ? Number(((irs / ir) * 100).toFixed(1)) : Math.min(100, Math.max(0, Math.round(st.irsPct) % 100));
+      }
+    };
+    const dedupeHistory = (p) => {
+      if (!p || !Array.isArray(p.history) || p.history.length < 2) return;
+      const seen = new Set();
+      const cleaned = [];
+      for (const h of p.history) {
+        if (!h) continue;
+        sanitizePitchBucket(h);
+        const key = `${Number(h.year || 0)}_${h.isOverseas ? 'OV' : 'KBO'}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        cleaned.push(h);
+      }
+      p.history = cleaned;
+    };
+    for (const p of [...(this.players || []), ...(this.careerArchive || []), ...(this.overseasKoreans || []), ...(this.overseasForeigners || []), ...(this.hof || [])]) {
+      if (!p) continue;
+      sanitizePitchBucket(p.stats);
+      sanitizePitchBucket(p.career);
+      dedupeHistory(p);
+      // 해외파·은퇴 선수의 잔여 KBO stats가 커리어에 2중 노출되지 않도록 초기화
+      if ((p.retired || p.isOverseasKorean || p.leftForHigherLeague) && !p.teamId && p.stats) {
+        p.stats = createEmptyStats(this.year, null);
+      }
+    }
+    for (const sr of this.seasonRecordsArchive || []) {
+      sanitizePitchBucket(sr);
+      if (sr && sr.isPitcher && sr.whip === undefined) {
+        const ip = (sr.outs || 0) / 3;
+        sr.whip = ip > 0 ? Number((((sr.pbb || 0) + (sr.ph || 0)) / ip).toFixed(2)) : 0;
+      }
+    }
+    this.sanitizeMaxContracts();
 
     // 아무 기록에도 남지 않은 은퇴 선수 데이터 정리 (한 번이라도 기록된 선수는 영구 보존)
     this.pruneUnrecordedRetiredArchive();
@@ -418,6 +481,8 @@ export class League {
     league.foreignPool = generateForeignScoutPool(league);
     league.asiaQuarterPool = generateAsiaQuarterPool(league);
     league.overseasKoreans = createInitialOverseasKoreans(league.rng, (p) => league.nextId(p), startYear, league.getUsedNameSet());
+    league.overseasForeigners = [];
+    league.hofEvaluatedIds = [];
     league.internationalHistory = [];
     league.allStarHistory = [];
     league.currentAllStarGame = null;
@@ -941,6 +1006,7 @@ export class League {
       || (this.asiaQuarterPool || []).find((p) => p.id === playerId)
       || (this.undraftedPool || []).find((p) => p.id === playerId)
       || (this.overseasKoreans || []).find((p) => p.id === playerId)
+      || (this.overseasForeigners || []).find((p) => p.id === playerId)
       || (this.inauguralDraft?.pool || []).find((p) => p.id === playerId);
     if (active) return active;
 
@@ -969,6 +1035,9 @@ export class League {
         isForeign: Boolean(archObj?.isForeign ?? hofObj?.isForeign),
         isAsiaQuarter: Boolean(archObj?.isAsiaQuarter ?? hofObj?.isAsiaQuarter),
         originCountry: archObj?.originCountry || hofObj?.originCountry || '한국',
+        originLeague: archObj?.originLeague || null,
+        leftForHigherLeague: archObj?.leftForHigherLeague || null,
+        lastKboYear: archObj?.lastKboYear || retYear || null,
         ethnicity: archObj?.ethnicity || hofObj?.ethnicity || null,
         teamId: null,
         primaryTeamId,
@@ -1136,12 +1205,22 @@ export class League {
         p.salary = ext.annualSalary;
         p.contractYears = ext.years;
         p.preFAExtendedYear = ext.signedYear || (this.year - 1);
+        p.contractDeal = {
+          type: 'PRE_FA',
+          signedYear: ext.signedYear || (this.year - 1),
+          startYear: ext.startYear,
+          totalYears: ext.years,
+          annualSalary: ext.annualSalary,
+          totalValue: ext.annualSalary * ext.years
+        };
         p.pendingExtension = null;
       }
       p.stats = createEmptyStats(this.year, p.teamId);
       p.fatigue = 0; p.injuryDays = 0; p.injuryNote = '';
       p.lastStartDay = -10;
-      this.recordContractHigh(p, p.salary, p.salary * Math.max(1, p.contractYears));
+      if (p.teamId && !p.isForeign && !p.isAsiaQuarter) {
+        this.recordContractHigh(p, p.salary, p.salary * Math.max(1, p.contractYears), { isNewDeal: false });
+      }
     }
     this.schedule = generateSchedule(this.teams.map((t) => t.id), this.rng, this.seasonGames);
     // #17 시즌별 타고투저 / 투고타저 환경 미세 변동 (극단적이지 않게 적정 수준!)
@@ -2675,6 +2754,9 @@ export class League {
       this.resetDraftPickOwnership();
       this.offseason.draft.ownershipCleared = true;
     }
+    if (currentPhaseId === 'DRAFT' && (this.undraftedPool?.length || 0) > 0) {
+      processAIUndraftedSignings(this);
+    }
     if (currentPhaseId === 'FA_MARKET') {
       if (this.offseason.preFAReSignList?.length) releasePreFAReSignToMarket(this, null);
       if (this.offseason.pendingFAComp) resolveFACompensationPick(this);
@@ -3116,11 +3198,11 @@ export class League {
         p.prevKboTeamShort = releaseTeamShort;
       }
     }
-    if (this.phase === 'REGULAR' && (this.currentDay || 0) > 0 && p.isForeign) {
-      this.foreignSignCooldownDays = 14; // 정규시즌 개막 후 외국인 방출 시 14일간 영입 불가
+    if (this.phase === 'REGULAR' && p.isForeign) {
+      this.foreignSignCooldownDays = 14; // 정규시즌(개막전 포함) 중 외국인 방출 시 14일간 영입 불가
       extra = ` (향후 ${this.foreignSignCooldownDays}일간 새 외국인 영입 불가)`;
-    } else if (this.phase === 'REGULAR' && (this.currentDay || 0) > 0 && p.isAsiaQuarter) {
-      this.asiaSignCooldownDays = 7; // 정규시즌 개막 후 아시아쿼터 방출 시 7일간 영입 불가
+    } else if (this.phase === 'REGULAR' && p.isAsiaQuarter) {
+      this.asiaSignCooldownDays = 7; // 정규시즌(개막전 포함) 중 아시아쿼터 방출 시 7일간 영입 불가
       extra = ` (향후 ${this.asiaSignCooldownDays}일간 새 아시아쿼터 영입 불가)`;
     }
     this.addNews(`[방출] ${this.getTeam(this.userTeamId).short}, ${p.name}(${p.pos}) 방출.`, 'normal');
@@ -3874,19 +3956,64 @@ export class League {
     if (this.tradeHistory.length > 600) this.tradeHistory.length = 600;
   }
 
-  recordContractHigh(p, annualSalary, totalValue) {
+  recordContractHigh(p, annualSalary, totalValue, { isNewDeal = false } = {}) {
+    if (!p || p.isForeign || p.isAsiaQuarter) return; // 외국인·아시아쿼터는 역대 최고 연봉/총액 후보 제외!
     if (!annualSalary || annualSalary < 50000) return;
-    this.maxContracts = this.maxContracts || { maxSalary: [], maxTotal: [] };
     const tShort = this.getTeam(p.teamId)?.short || '';
-    const upsert = (arr, val, keyField) => {
-      const exists = arr.find((x) => x.playerId === p.id && x.year === this.year);
-      if (exists) { if (val > exists[keyField]) exists[keyField] = val; }
-      else arr.push({ playerId: p.id, name: p.name, pos: p.pos, teamShort: tShort, year: this.year, [keyField]: val });
-      arr.sort((a, b) => b[keyField] - a[keyField]);
+    if (!tShort) return; // 소속 구단이 없는(방출/무소속) 상태 기록 차단!
+    this.maxContracts = this.maxContracts || { maxSalary: [], maxTotal: [] };
+    const upsert = (arr, val) => {
+      if (!val || val < 50000) return;
+      // 동일 선수·동일 금액의 다년계약 중복 등록 원천 차단!
+      const sameDeal = arr.find((x) => x.playerId === p.id && Math.abs((x.val || 0) - val) < 500);
+      if (sameDeal) {
+        if (!sameDeal.teamShort) sameDeal.teamShort = tShort;
+        return;
+      }
+      const sameYear = arr.find((x) => x.playerId === p.id && x.year === this.year);
+      if (sameYear) {
+        if (val > sameYear.val) { sameYear.val = val; sameYear.teamShort = tShort; }
+      } else {
+        arr.push({ playerId: p.id, name: p.name, pos: p.pos, teamShort: tShort, year: this.year, val });
+      }
+      arr.sort((a, b) => (b.val || 0) - (a.val || 0) || (a.year || 0) - (b.year || 0));
       if (arr.length > 25) arr.length = 25;
     };
-    upsert(this.maxContracts.maxSalary, annualSalary, 'val');
-    upsert(this.maxContracts.maxTotal, totalValue, 'val');
+    upsert(this.maxContracts.maxSalary, annualSalary);
+    if (isNewDeal || (p.contractYears || 1) <= 1) {
+      upsert(this.maxContracts.maxTotal, totalValue);
+    }
+  }
+
+  // 기존 세이브의 역대 최고 연봉/총액 데이터 정화 (외국인 제거 · 빈 구단명 보정/제거 · 동일 계약 중복 제거!)
+  sanitizeMaxContracts() {
+    if (!this.maxContracts) { this.maxContracts = { maxSalary: [], maxTotal: [] }; return; }
+    const cleanList = (arr) => {
+      const seenDeal = new Set();
+      const out = [];
+      const ordered = [...(arr || [])].sort((a, b) => (a?.year || 0) - (b?.year || 0));
+      for (const item of ordered) {
+        if (!item || !item.playerId || !(item.val > 0)) continue;
+        const p = this.getPlayer(item.playerId);
+        if (p && (p.isForeign || p.isAsiaQuarter)) continue;
+        if (!p && /\s/.test(String(item.name || '').trim())) continue;
+        let teamShort = String(item.teamShort || '').trim();
+        if (!teamShort && p) {
+          const histMatch = (p.history || []).find((h) => Number(h.year) === Number(item.year) && !h.isOverseas);
+          const tid = histMatch?.teamId || p.teamId || p.primaryTeamId;
+          teamShort = tid ? (this.getTeam(tid)?.short || '') : '';
+        }
+        if (!teamShort) continue;
+        const key = `${item.playerId}_${Math.round((item.val || 0) / 500)}`;
+        if (seenDeal.has(key)) continue;
+        seenDeal.add(key);
+        out.push({ ...item, teamShort });
+      }
+      out.sort((a, b) => (b.val || 0) - (a.val || 0) || (a.year || 0) - (b.year || 0));
+      return out.slice(0, 25);
+    };
+    this.maxContracts.maxSalary = cleanList(this.maxContracts.maxSalary);
+    this.maxContracts.maxTotal = cleanList(this.maxContracts.maxTotal);
   }
 
   // #17 최근 3년간 외부 FA 영입 횟수 추적 및 FA 우선순위 산출
@@ -4038,12 +4165,19 @@ export class League {
     for (const m of this.managers || []) add(m?.formerPlayerId);
     for (const c of this.retiredManagerCandidates || []) add(c?.playerId);
 
-    // 8) 현재 스토브리그 시상식/국대 진행 중 참조 선수 보호
+    // 8) 현재 스토브리그 시상식/국대/명전 심사 대기(3년 유예 기간) 참조 선수 보호
     if (this.offseason?.awards?.selected) {
       for (const s of Object.values(this.offseason.awards.selected)) add(s?.id);
     }
     for (const pa of this.offseason?.awards?.positionAwards || []) add(pa?.selected?.id);
+    for (const c of this.offseason?.pendingHofCandidates || []) add(c?.id);
     for (const id of this.offseason?.nationalTeam?.rosterIds || []) add(id);
+    const evalHofSet = new Set(this.hofEvaluatedIds || []);
+    for (const a of this.careerArchive || []) {
+      if (!a?.id || evalHofSet.has(a.id)) continue;
+      const kboLen = (a.history || []).filter((h) => !h.isOverseas).length;
+      if ((a.career?.war || 0) >= 10 || kboLen >= 4) add(a.id);
+    }
 
     // 9) 통산 TOP 100 (현역+은퇴 통합 기준, 실제 TOP 100 화면에 노출되는 은퇴 선수만 보존)
     const arch = this.careerArchive || [];
@@ -4115,6 +4249,10 @@ export class League {
     const histPeak = kboHist.reduce((mx, h) => Math.max(mx, Number(h.ovr || 0)), 0);
     const peakOvr = Math.max(p.peakOvr || 0, histPeak, calcOVR(p));
     const existingIdx = this.careerArchive.findIndex((a) => a.id === p.id);
+    const keepHistory = ((p.isForeign || p.isAsiaQuarter) && (p.leftForHigherLeague || p.leftKboYear))
+      ? (p.history || []).map((h) => ({ ...h }))
+      : kboHist.map((h) => ({ ...h }));
+    const lastKboYear = kboHist.length ? Math.max(...kboHist.map((h) => Number(h.year || 0))) : (p.lastKboYear || p.retiredYear || this.year);
     const entry = {
       id: p.id, name: p.name, pos: p.pos,
       age: p.age,
@@ -4124,6 +4262,9 @@ export class League {
       isForeign: Boolean(p.isForeign),
       isAsiaQuarter: Boolean(p.isAsiaQuarter),
       originCountry: p.originCountry || '한국',
+      originLeague: p.originLeague || null,
+      leftForHigherLeague: p.leftForHigherLeague || null,
+      lastKboYear,
       ethnicity: p.ethnicity || null,
       draftYear: p.draftYear,
       draftRound: p.draftRound || null,
@@ -4136,7 +4277,7 @@ export class League {
       teamsPlayed: p.teamsPlayed || [],
       career: { ...p.career },
       teamCareers: p.teamCareers || {},
-      history: kboHist.map((h) => ({ ...h })),
+      history: keepHistory,
       ratings: { ...(p.ratings || {}) },
       pitches: (p.pitches || []).map((pt) => ({ ...pt })),
       peakOvr,
@@ -4214,9 +4355,9 @@ export class League {
           year, teamId, teamShort, playerId: p.id, name: p.name, pos: p.pos, isPitcher: true,
           pg: st.pg, gs: st.gs, outs: st.outs, w: st.w, l: st.l, sv: st.sv, hld: st.hld,
           pso: st.pso, qs: st.qs || 0, qsp: st.qsp || 0, cg: st.cg || 0, sho: st.sho || 0,
-          phbp: st.phbp || 0, ph: st.ph || 0, phr: st.phr || 0, wp: st.wp || 0,
+          phbp: st.phbp || 0, ph: st.ph || 0, phr: st.phr || 0, pbb: st.pbb || 0, wp: st.wp || 0,
           irsPct: m.irsPct, avgVelo: vr?.avgVelo || 0, avgRpm: vr?.avgRpm || 0,
-          era: Number(m.era.toFixed(2)), dWar: st.dWar || 0, war: st.war
+          era: Number(m.era.toFixed(2)), whip: Number(m.whip.toFixed(2)), dWar: st.dWar || 0, war: st.war
         });
       }
     }
@@ -4231,10 +4372,14 @@ export class League {
   // Full-column sortable TOP 100 Single-Season or Career Records (includes live current season highlighted!)
   getTop100Records({ mode = 'season', role = 'B', sortKey = 'hr', scopeTeamId = 'ALL', clubStatMode = 'ALL_CAREER' }) {
     const wantPitcher = role === 'P';
-    const lowerBetter = sortKey === 'era';
+    const lowerBetter = sortKey === 'era' || sortKey === 'whip';
 
     if (mode === 'season') {
-      let rows = (this.seasonRecordsArchive || []).filter((r) => r.isPitcher === wantPitcher);
+      let rows = (this.seasonRecordsArchive || []).filter((r) => r.isPitcher === wantPitcher).map((r) => {
+        if (!wantPitcher || r.whip !== undefined) return r;
+        const ip = (r.outs || 0) / 3;
+        return { ...r, whip: ip > 0 ? Number((((r.pbb || 0) + (r.ph || 0)) / ip).toFixed(2)) : 0 };
+      });
       // Include live current season stats (highlighted!) if not yet archived
       if (!this.offseason?.archivedDone && this.currentDay >= 10) {
         for (const p of this.players) {
@@ -4259,16 +4404,16 @@ export class League {
               year: this.year, isCurrentSeason: true, teamId: p.teamId, teamShort: tShort, playerId: p.id, name: p.name, pos: p.pos, isPitcher: true,
               pg: st.pg, gs: st.gs, outs: st.outs, w: st.w, l: st.l, sv: st.sv, hld: st.hld,
               pso: st.pso, qs: st.qs || 0, qsp: st.qsp || 0, cg: st.cg || 0, sho: st.sho || 0,
-              phbp: st.phbp || 0, ph: st.ph || 0, phr: st.phr || 0, wp: st.wp || 0,
+              phbp: st.phbp || 0, ph: st.ph || 0, phr: st.phr || 0, pbb: st.pbb || 0, wp: st.wp || 0,
               irsPct: m.irsPct, avgVelo: vr?.avgVelo || 0, avgRpm: vr?.avgRpm || 0,
-              era: Number(m.era.toFixed(2)), dWar: st.dWar || 0, war: st.war
+              era: Number(m.era.toFixed(2)), whip: Number(m.whip.toFixed(2)), dWar: st.dWar || 0, war: st.war
             });
           }
         }
       }
       if (scopeTeamId !== 'ALL') rows = rows.filter((r) => r.teamId === scopeTeamId);
       if (['avg', 'obp', 'slg', 'ops', 'wrcPlus'].includes(sortKey)) rows = rows.filter((r) => (r.pa || 0) >= (r.isCurrentSeason ? Math.max(40, this.currentDay * 2) : 300));
-      if (sortKey === 'era') rows = rows.filter((r) => (r.outs || 0) >= (r.isCurrentSeason ? Math.max(30, this.currentDay * 2) : 300));
+      if (sortKey === 'era' || sortKey === 'whip') rows = rows.filter((r) => (r.outs || 0) >= (r.isCurrentSeason ? Math.max(30, this.currentDay * 2) : 300));
 
       const getVal = (r) => (sortKey === 'batWar' || sortKey === 'pitWar') ? (r.war || 0) : (r[sortKey] || 0);
       rows.sort((a, b) => lowerBetter ? getVal(a) - getVal(b) : getVal(b) - getVal(a));
@@ -4326,26 +4471,46 @@ export class League {
       };
     };
 
-    const allCareerObjs = [
-      ...this.players.map((p) => {
-        const hasLiveStats = includeLive && p.stats && ((p.stats.g || 0) > 0 || (p.stats.pa || 0) > 0 || (p.stats.pg || 0) > 0 || (p.stats.outs || 0) > 0);
-        const liveTeamId = p.teamId || p.stats?.teamId || null;
-        const baseTeams = p.teamsPlayed?.length ? [...p.teamsPlayed] : [];
-        if (liveTeamId && !baseTeams.includes(liveTeamId)) baseTeams.push(liveTeamId);
-        const mergedTeamCareers = { ...(p.teamCareers || {}) };
-        if (hasLiveStats && liveTeamId) {
-          mergedTeamCareers[liveTeamId] = mergeLiveCareer(mergedTeamCareers[liveTeamId], p.stats);
-        }
-        return {
-          id: p.id, name: p.name, pos: p.pos,
-          teamsPlayed: baseTeams,
-          career: hasLiveStats ? mergeLiveCareer(p.career, p.stats) : p.career,
-          teamCareers: mergedTeamCareers,
-          history: p.history || []
-        };
-      }),
-      ...(this.careerArchive || [])
-    ].filter((x) => isPitcher(x.pos) === wantPitcher);
+    // 통산 TOP 100: 현역 + 해외 진출 국내파(overseasKoreans) + 해외 진출 외국인(overseasForeigners) + 은퇴 아카이브 모두 포함 (ID 중복 제거!)
+    const careerById = new Map();
+    for (const p of this.players || []) {
+      if (!p?.id || careerById.has(p.id)) continue;
+      const statsYr = Number(p.stats?.year || this.year);
+      const alreadyArch = (p.history || []).some((h) => Number(h.year) === statsYr && !h.isOverseas);
+      const hasLiveStats = includeLive && Boolean(p.teamId) && statsYr === this.year && !alreadyArch
+        && p.stats && ((p.stats.g || 0) > 0 || (p.stats.pa || 0) > 0 || (p.stats.pg || 0) > 0 || (p.stats.outs || 0) > 0);
+      const liveTeamId = p.teamId || p.stats?.teamId || null;
+      const baseTeams = p.teamsPlayed?.length ? [...p.teamsPlayed] : [];
+      if (liveTeamId && !baseTeams.includes(liveTeamId)) baseTeams.push(liveTeamId);
+      const mergedTeamCareers = { ...(p.teamCareers || {}) };
+      if (hasLiveStats && liveTeamId) {
+        mergedTeamCareers[liveTeamId] = mergeLiveCareer(mergedTeamCareers[liveTeamId], p.stats);
+      }
+      careerById.set(p.id, {
+        id: p.id, name: p.name, pos: p.pos,
+        teamsPlayed: baseTeams,
+        career: hasLiveStats ? mergeLiveCareer(p.career, p.stats) : p.career,
+        teamCareers: mergedTeamCareers,
+        history: (p.history || []).filter((h) => !h.isOverseas)
+      });
+    }
+    for (const ov of [...(this.overseasKoreans || []), ...(this.overseasForeigners || [])]) {
+      if (!ov?.id || careerById.has(ov.id)) continue;
+      const kboHist = (ov.history || []).filter((h) => !h.isOverseas);
+      if (kboHist.length === 0 && (ov.career?.pa || 0) <= 0 && (ov.career?.outs || 0) <= 0) continue;
+      careerById.set(ov.id, {
+        id: ov.id, name: ov.name, pos: ov.pos,
+        teamsPlayed: ov.teamsPlayed || [],
+        career: ov.career || {},
+        teamCareers: ov.teamCareers || {},
+        history: kboHist
+      });
+    }
+    for (const a of this.careerArchive || []) {
+      if (!a?.id || careerById.has(a.id)) continue;
+      careerById.set(a.id, a);
+    }
+    const allCareerObjs = [...careerById.values()].filter((x) => isPitcher(x.pos) === wantPitcher);
 
     const rows = [];
     for (const obj of allCareerObjs) {
@@ -4380,15 +4545,15 @@ export class League {
         });
       } else {
         if ((src.outs || 0) <= 0) continue;
-        if (sortKey === 'era' && (src.outs || 0) < 600) continue;
+        if ((sortKey === 'era' || sortKey === 'whip') && (src.outs || 0) < 600) continue;
         const m = calcPitchingMetrics(src);
         rows.push({
           playerId: obj.id, name: obj.name, pos: obj.pos, teamId: primaryTid, teamShort, year: '통산', isPitcher: true,
           pg: src.pg || 0, gs: src.gs || 0, outs: src.outs || 0, w: src.w || 0, l: src.l || 0,
           sv: src.sv || 0, hld: src.hld || 0, pso: src.pso || 0,
           qs: src.qs || 0, qsp: src.qsp || 0, cg: src.cg || 0, sho: src.sho || 0,
-          phbp: src.phbp || 0, ph: src.ph || 0, phr: src.phr || 0, wp: src.wp || 0,
-          irsPct: m.irsPct, era: Number(m.era.toFixed(2)),
+          phbp: src.phbp || 0, ph: src.ph || 0, phr: src.phr || 0, pbb: src.pbb || 0, wp: src.wp || 0,
+          irsPct: m.irsPct, era: Number(m.era.toFixed(2)), whip: Number(m.whip.toFixed(2)),
           dWar: Number((src.dWar || 0).toFixed(2)), war: Number((src.war || 0).toFixed(2))
         });
       }

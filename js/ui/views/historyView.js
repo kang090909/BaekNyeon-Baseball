@@ -239,11 +239,12 @@ export function renderHistoryView(league, uiState) {
         { key: 'ast', lbl: '보살' }, { key: 'bWar', lbl: 'bWAR' }, { key: 'dWar', lbl: 'dWAR' },
         { key: 'war', lbl: 'WAR' }
       ];
-      // 투수 열 순서: 경기 선발 승 패 이닝 홀드 세이브 탈삼진 ERA ... 피안타 피홈런 등 전부!
+      // 투수 열 순서: 경기 선발 승 패 이닝 탈삼진 ERA WHIP 세이브 홀드 ...
       const pitCols = [
         { key: 'pg', lbl: '경기' }, { key: 'gs', lbl: '선발' }, { key: 'w', lbl: '승' },
-        { key: 'l', lbl: '패' }, { key: 'outs', lbl: '이닝' }, { key: 'hld', lbl: '홀드' },
-        { key: 'sv', lbl: '세이브' }, { key: 'pso', lbl: '탈삼진' }, { key: 'era', lbl: 'ERA' },
+        { key: 'l', lbl: '패' }, { key: 'outs', lbl: '이닝' }, { key: 'pso', lbl: '탈삼진' },
+        { key: 'era', lbl: 'ERA' }, { key: 'whip', lbl: 'WHIP' },
+        { key: 'sv', lbl: '세이브' }, { key: 'hld', lbl: '홀드' },
         { key: 'qs', lbl: 'QS' }, { key: 'qsp', lbl: 'QS+' }, { key: 'cg', lbl: '완투' },
         { key: 'sho', lbl: '완봉' }, { key: 'phbp', lbl: '사구' }, { key: 'ph', lbl: '피안타' },
         { key: 'phr', lbl: '피홈런' }, { key: 'wp', lbl: '폭투' }, { key: 'irsPct', lbl: '승계%' },
@@ -260,8 +261,9 @@ export function renderHistoryView(league, uiState) {
         if (key === 'avg' || key === 'obp' || key === 'slg') return fmtAvg(r[key] || 0);
         if (key === 'ops' || key === 'fpct') return Number(r[key] ?? (key === 'fpct' ? 1 : 0)).toFixed(3);
         if (key === 'era') return fmtEra(r.era || 0);
+        if (key === 'whip') return Number(r.whip || 0).toFixed(2);
         if (key === 'war' || key === 'bWar' || key === 'dWar') return Number(r[key] || 0).toFixed(1);
-        if (key === 'irsPct') return `${Math.round(r.irsPct || 0)}%`;
+        if (key === 'irsPct') return `${Math.min(100, Math.max(0, Math.round(r.irsPct || 0)))}%`;
         if (key === 'outs') return `${Math.floor((r.outs || 0) / 3)}.${(r.outs || 0) % 3}`;
         return Math.round(r[key] || 0).toLocaleString();
       };
@@ -302,7 +304,7 @@ export function renderHistoryView(league, uiState) {
                   <th>연도</th>
                   ${cols.map((c) => {
                     const active = sortKey === c.key;
-                    const arrow = active ? (c.key === 'era' ? ' ▲' : ' ▼') : '';
+                    const arrow = active ? ((c.key === 'era' || c.key === 'whip') ? ' ▲' : ' ▼') : '';
                     return `<th class="sortable-th ${active ? 'active' : ''}" data-action="sort-top100" data-key="${c.key}">${c.lbl}${arrow}</th>`;
                   }).join('')}
                 </tr>

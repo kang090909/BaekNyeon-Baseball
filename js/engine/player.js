@@ -485,7 +485,9 @@ export function calcPitchingMetrics(st, player = null) {
   const defSkill = player ? getPitcherDefenseScore(player.ratings) : 55;
   const dWar = ip > 0 ? Number((((defSkill - 55) * 0.014) * Math.min(1.2, ip / 140)).toFixed(2)) : 0;
   const war = Number((pWar + dWar).toFixed(2));
-  const irsPct = (st.ir || 0) > 0 ? Number((((st.irs || 0) / st.ir) * 100).toFixed(1)) : 0;
+  const safeIr = Math.max(0, Number(st.ir || 0));
+  const safeIrs = Math.min(safeIr, Math.max(0, Number(st.irs || 0)));
+  const irsPct = safeIr > 0 ? Number(((safeIrs / safeIr) * 100).toFixed(1)) : 0;
   return { ip, ipStr, era, whip, k9, bb9, fip, irsPct, pWar, dWar, war };
 }
 
@@ -1661,6 +1663,12 @@ export function checkHallOfFame(player) {
   const war = c.war || 0;
   const awardScore = calcAwardsAndMilestonesScore(player);
   const isLegendCloser = pitcher && (c.sv || 0) >= 320 && war >= 38;
+  // 외국인/아시아쿼터 전설은 체류 기간 한계를 고려하되 여전히 역대급 커리어만 자동 헌액 (WAR 38+ 또는 수상 대활약)
+  if (player.isForeign || player.isAsiaQuarter) {
+    if (war < 34 && !(war >= 28 && awardScore >= 36)) return false;
+    const fScore = war * 1.55 + awardScore;
+    return fScore >= 88;
+  }
   // #8, #21 명예의 전당: 통산 기록 + 수상/대기록을 종합 반영하되 컷을 엄격하게 유지!
   if (war < 55 && !isLegendCloser && !(war >= 48 && awardScore >= 52)) return false;
 
@@ -1691,6 +1699,12 @@ export function checkRetiredNumber(player, primaryTeamId, isHOF = false) {
   const clubSv = Number(clubCareer.sv || teamHist.reduce((s, h) => s + (h.sv || 0), 0));
   const awardScore = calcAwardsAndMilestonesScore(player);
   const mvpCount = (player.awards || []).filter((a) => a.includes('정규시즌 MVP') || a.includes('한국시리즈 MVP')).length;
+
+  // 외국인 레전드 영구결번: 단일 구단 6시즌 이상 + 구단 WAR 42+ 초특급 헌신
+  if (player.isForeign || player.isAsiaQuarter) {
+    if (teamYears < 6 || clubWar < 42) return false;
+    return (clubWar * 1.6 + awardScore + teamYears * 2.5 + (mvpCount >= 1 ? 12 : 0)) >= 122;
+  }
 
   // 최소 10시즌 이상 구단 헌신 (단, 구단 WAR 80+ 초전설은 8시즌부터 예외)
   if (teamYears < 10 && !(teamYears >= 8 && clubWar >= 80)) return false;

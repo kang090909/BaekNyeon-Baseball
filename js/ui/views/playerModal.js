@@ -57,7 +57,7 @@ function buildCurrentSeasonSplits(league, p, pitcher, velo) {
       ...st,
       avg: mBat ? mBat.avg : 0, obp: mBat ? mBat.obp : 0, slg: mBat ? mBat.slg : 0,
       ops: mBat ? mBat.ops : 0, wrcPlus: mBat ? mBat.wrcPlus : 0, fpct: mBat ? mBat.fpct : 1,
-      era: mPit ? mPit.era : 0, irsPct: mPit ? mPit.irsPct : 0,
+      era: mPit ? mPit.era : 0, whip: mPit ? mPit.whip : 0, irsPct: mPit ? mPit.irsPct : 0,
       avgVelo: velo?.avgVelo || '-', maxVelo: velo?.maxVelo || '-',
       avgRpm: velo?.avgRpm || '-', maxRpm: velo?.maxRpm || '-'
     };
@@ -81,24 +81,40 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
   const valInfo = PLAYER_VALUES[p.valueType] || PLAYER_VALUES.LOYALTY;
   const expandedSplits = uiState.expandedSplits || {};
 
-  // Build combined career totals (historical KBO + current season ONLY if not yet archived this year — prevents 2x offseason bug #4!)
-  const alreadyArchivedThisYear = (p.history || []).some((h) => h.year === league.year && !h.isOverseas);
+  const isMyPlayer = !isRetired && p.teamId === league.userTeamId;
+  const isForeignScout = !isRetired && (league.foreignPool || []).some((x) => x.id === p.id);
+  const isAsiaScout = !isRetired && (league.asiaQuarterPool || []).some((x) => x.id === p.id);
+  const isScoutCandidate = isForeignScout || isAsiaScout;
+  // 현재 해외 리그 소속 해외파 한국 선수 및 해외 진출 외국인: 해외 성적 표시! 국내 리그(KBO) 소속이면 국내 성적만 표시!
+  const isCurrentlyOverseasKR = !isRetired && Boolean(p.isOverseasKorean) && !p.teamId;
+  const isOverseasForeigner = !isRetired && !p.teamId && (p.isForeign || p.isAsiaQuarter) && (Boolean(p.leftForHigherLeague) || (league.overseasForeigners || []).some((x) => x.id === p.id));
+  const isRetiredOverseasForeign = isRetired && (p.isForeign || p.isAsiaQuarter) && Boolean(p.leftForHigherLeague);
+  const showOverseasHistory = isScoutCandidate || isCurrentlyOverseasKR || isOverseasForeigner || isRetiredOverseasForeign;
+
+  // Build combined KBO-ONLY career totals (live KBO stats ONLY when active on a KBO team in current year & not yet archived!)
+  const statsYear = Number(p.stats?.year || league.year);
+  const alreadyArchivedStatsYear = (p.history || []).some((h) => Number(h.year) === statsYear && !h.isOverseas);
+  const hasCurPlayed = !isRetired && !isScoutCandidate && !isCurrentlyOverseasKR && !isOverseasForeigner
+    && Boolean(p.teamId) && statsYear === league.year && !alreadyArchivedStatsYear
+    && (pitcher ? ((p.stats?.pg || 0) > 0) : ((p.stats?.g || 0) > 0));
   const tot = {};
   for (const k of Object.keys(p.career || {})) {
-    tot[k] = (p.career[k] || 0) + (alreadyArchivedThisYear ? 0 : (p.stats?.[k] || 0));
+    tot[k] = (p.career[k] || 0) + (hasCurPlayed ? (p.stats?.[k] || 0) : 0);
   }
   const cBat = !pitcher ? calcBattingMetrics(tot, p) : null;
   const cPit = pitcher ? calcPitchingMetrics(tot, p) : null;
 
   const faRemain = isRetired
     ? (p.retiredYear ? `${p.retiredYear}년` : '-')
-    : (p.isForeign || p.isAsiaQuarter)
-      ? (p.isAsiaQuarter ? '아시아쿼터(1년)' : '외국인(1년)')
-      : p.pendingExtension
-        ? `${p.pendingExtension.startYear} 연장`
-        : Math.max(0, FA_SERVICE_YEARS - p.serviceYears) === 0
-          ? 'FA 자격 충족'
-          : `FA까지 ${FA_SERVICE_YEARS - p.serviceYears}년`;
+    : isOverseasForeigner
+      ? `${p.originLeague || p.leftForHigherLeague || '해외'}`
+      : (p.isForeign || p.isAsiaQuarter)
+        ? (p.isAsiaQuarter ? '아시아쿼터(1년)' : '외국인(1년)')
+        : p.pendingExtension
+          ? `${p.pendingExtension.startYear} 연장`
+          : Math.max(0, FA_SERVICE_YEARS - p.serviceYears) === 0
+            ? 'FA 자격 충족'
+            : `FA까지 ${FA_SERVICE_YEARS - p.serviceYears}년`;
 
   const attrHtml = pitcher
     ? `
@@ -130,19 +146,11 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
       ${renderAttrBar('건강', p.ratings.health)}
     `;
 
-  const isMyPlayer = !isRetired && p.teamId === league.userTeamId;
-  const isForeignScout = !isRetired && (league.foreignPool || []).some((x) => x.id === p.id);
-  const isAsiaScout = !isRetired && (league.asiaQuarterPool || []).some((x) => x.id === p.id);
-  const isScoutCandidate = isForeignScout || isAsiaScout;
-  // 현재 해외 리그 소속 해외파 한국 선수: 해외 성적 표시! 국내 리그(KBO)로 합류하면 해외 성적 숨기고 국내 성적만 표시!
-  const isCurrentlyOverseasKR = !isRetired && Boolean(p.isOverseasKorean) && !p.teamId;
-  const showOverseasHistory = isScoutCandidate || isCurrentlyOverseasKR;
-
-  // #19 KBO 소속(또는 국내 복귀) 선수는 국내 리그 성적만 표시, 영입 후보 및 현역 해외파 한국 선수는 해외 리그 성적 표시!
-  const hasCurPlayed = !isRetired && (pitcher ? (p.stats.pg > 0) : (p.stats.g > 0));
   const allSeasonRows = [];
-  if (hasCurPlayed && !alreadyArchivedThisYear) {
+  const seenRowKeys = new Set();
+  if (hasCurPlayed) {
     const curSplits = buildCurrentSeasonSplits(league, p, pitcher, velo);
+    seenRowKeys.add(`${league.year}_KBO`);
     allSeasonRows.push({
       year: `${league.year}*`,
       numYear: league.year,
@@ -158,21 +166,25 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
       ...p.stats,
       avg: sBat ? sBat.avg : 0, obp: sBat ? sBat.obp : 0, slg: sBat ? sBat.slg : 0,
       ops: sBat ? sBat.ops : 0, wrcPlus: sBat ? sBat.wrcPlus : 0, fpct: sBat ? sBat.fpct : 1,
-      era: sPit ? sPit.era : 0, irsPct: sPit ? sPit.irsPct : 0,
+      era: sPit ? sPit.era : 0, whip: sPit ? sPit.whip : 0, irsPct: sPit ? sPit.irsPct : 0,
       avgVelo: velo ? velo.avgVelo : 0, maxVelo: velo ? velo.maxVelo : 0,
       avgRpm: velo ? velo.avgRpm : 0, maxRpm: velo ? velo.maxRpm : 0
     });
   }
   for (const h of [...(p.history || [])].reverse()) {
-    // KBO 소속/복귀 선수는 국내 리그(KBO) 기록만 표시 (해외 리그 기록 숨김!), 스카우트 후보·현역 해외파 한국 선수는 해외 성적 표시!
+    // KBO 소속/복귀 선수는 국내 리그(KBO) 기록만 표시, 스카우트 후보·해외파·해외진출 외국인은 해외 성적도 표시!
     if (!showOverseasHistory && h.isOverseas) continue;
+    const nYr = Number(String(h.year).replace(/[^0-9]/g, '')) || 0;
+    const rKey = `${nYr}_${h.isOverseas ? 'OV' : 'KBO'}`;
+    if (seenRowKeys.has(rKey)) continue;
+    seenRowKeys.add(rKey);
     const resolvedShort = h.isOverseas
       ? (h.teamShort || h.league || '해외')
       : (h.teamDisplay || league.getTeam(h.teamId)?.short || h.teamShort || '-');
     allSeasonRows.push({
       ...h,
-      numYear: Number(String(h.year).replace(/[^0-9]/g, '')) || 0,
-      isCurrentSeason: !isRetired && h.year === league.year && !h.isOverseas,
+      numYear: nYr,
+      isCurrentSeason: !isRetired && !isCurrentlyOverseasKR && !isOverseasForeigner && Boolean(p.teamId) && nYr === league.year && !h.isOverseas,
       splitKey: `${p.id}_${h.year}`,
       teamShort: resolvedShort,
       splits: h.splits ? h.splits.map((sp) => ({
@@ -278,10 +290,14 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
     return main;
   };
 
-  // 투수 열 순서: 시즌, 팀/리그, OVR, 경기, 선발, 승, 패, 이닝, 홀, 세, 삼진, ERA (맨 오른쪽 딱 보이게!) ...
+  // 투수 열 순서: 시즌, 팀/리그, OVR, 경기, 선발, 승, 패, 이닝, 삼진, ERA, WHIP, 세, 홀 ...
   const renderPitRow = (r, isTotal = false, isSub = false) => {
     const outs = r.outs || 0;
     const ip = `${Math.floor(outs / 3)}.${outs % 3}`;
+    const whipVal = r.whip !== undefined && Number.isFinite(Number(r.whip))
+      ? Number(r.whip)
+      : (outs > 0 ? (((r.pbb || 0) + (r.ph || 0)) / (outs / 3)) : 0);
+    const safeIrsPct = Math.min(100, Math.max(0, Number(r.irsPct ?? 0)));
     const rowCls = getRowHighlightCls(r, isTotal, isSub);
     const main = `
       <tr class="${rowCls}" style="${isSub ? 'background:rgba(255,255,255,0.025)' : ''}">
@@ -293,10 +309,11 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
         <td>${r.w || 0}</td>
         <td>${r.l || 0}</td>
         <td>${ip}</td>
-        <td>${r.hld || 0}</td>
-        <td>${r.sv || 0}</td>
         <td>${r.pso || 0}</td>
         <td class="fw-700 text-gold">${fmtEra(r.era)}</td>
+        <td>${whipVal.toFixed(2)}</td>
+        <td>${r.sv || 0}</td>
+        <td>${r.hld || 0}</td>
         <td>${r.qs || 0}</td>
         <td>${r.qsp || 0}</td>
         <td>${r.cg || 0}</td>
@@ -305,7 +322,7 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
         <td>${r.ph || 0}</td>
         <td>${r.phr || 0}</td>
         <td>${r.wp || 0}</td>
-        <td>${r.irsPct ?? 0}%</td>
+        <td>${safeIrsPct}%</td>
         <td>${r.avgVelo || '-'}</td>
         <td>${r.maxVelo || '-'}</td>
         <td>${r.avgRpm || '-'}</td>
@@ -329,7 +346,7 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
     totalRowHtml = pitcher
       ? renderPitRow({
           year: totalYearLabel, teamShort: '-', ovr: '-',
-          ...tot, era: cPit.era, irsPct: cPit.irsPct,
+          ...tot, era: cPit.era, whip: cPit.whip, irsPct: cPit.irsPct,
           avgVelo: velo?.avgVelo || '-', maxVelo: velo?.maxVelo || '-',
           avgRpm: velo?.avgRpm || '-', maxRpm: velo?.maxRpm || '-', salary: 0
         }, true)
@@ -347,9 +364,10 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
     for (const k of sumKeys) ovTot[k] = allSeasonRows.reduce((s, r) => s + Number(r[k] || 0), 0);
     if (pitcher) {
       const ovEra = ovTot.outs > 0 ? Number(((ovTot.er * 27) / ovTot.outs).toFixed(2)) : 0;
+      const ovWhip = ovTot.outs > 0 ? Number((((ovTot.pbb || 0) + (ovTot.ph || 0)) / (ovTot.outs / 3)).toFixed(2)) : 0;
       totalRowHtml = renderPitRow({
         year: `${allSeasonRows.length}년`, teamShort: '-', ovr: '-',
-        ...ovTot, era: ovEra, irsPct: 0,
+        ...ovTot, era: ovEra, whip: ovWhip, irsPct: 0,
         avgVelo: velo?.avgVelo || '-', maxVelo: velo?.maxVelo || '-',
         avgRpm: velo?.avgRpm || '-', maxRpm: velo?.maxRpm || '-', salary: 0
       }, true);
@@ -427,7 +445,7 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
                 ${p.injuryDays > 0 ? `<span class="tag red">부상 ${p.injuryDays}일</span>` : ''}
               </div>
               <div class="fs-11 text-sub">
-                ${team ? esc(team.fullName) : (p.isOverseasKorean ? `${esc(p.originLeague || '해외')} 리그 소속` : '무소속')} · ${POS_KO[p.pos] || p.pos}${!pitcher && p.secondaryPositions?.length ? ` (부: ${p.secondaryPositions.join(', ')})` : ''} · ${p.hands}
+                ${team ? esc(team.fullName) : ((p.isOverseasKorean || isOverseasForeigner) ? `${esc(p.originLeague || p.leftForHigherLeague || '해외')} 리그 소속` : '무소속')} · ${POS_KO[p.pos] || p.pos}${!pitcher && p.secondaryPositions?.length ? ` (부: ${p.secondaryPositions.join(', ')})` : ''} · ${p.hands}
               </div>
               <div class="fs-11 text-sub">
                 ${ageDisplayText}${p.heightCm && p.weightKg ? ` · ${p.heightCm}cm / ${p.weightKg}kg` : ''}
@@ -442,8 +460,8 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
           <div class="kpi-grid cols-4">
             <div class="kpi-box"><div class="kpi-label">${isRetired ? '최고 오버롤' : '오버롤'}</div><div class="kpi-val num">${displayOvr} ${isRetired ? '' : renderOvrTrend(p)}</div></div>
             <div class="kpi-box"><div class="kpi-label">잠재력</div><div class="kpi-val num">${renderPotential(displayPot, hidePot)}</div></div>
-            <div class="kpi-box"><div class="kpi-label">연봉 / 계약</div><div class="kpi-val num" style="font-size:12px">${isRetired ? '-' : `${fmtMoney(p.salary)}<br><span class="text-dim">${p.contractYears}년${p.contractOption?.plusYears ? `+${p.contractOption.plusYears}` : ''}</span>`}</div></div>
-            <div class="kpi-box"><div class="kpi-label">상태 / FA</div><div class="kpi-val" style="font-size:11px">${isRetired ? '<span class="text-sub">은퇴</span>' : isScoutCandidate ? '<span class="text-gold">영입 후보</span>' : isCurrentlyOverseasKR ? '<span class="text-blue">해외파</span>' : p.rosterLevel === 1 ? '<span class="text-green">1군</span>' : '<span class="text-sub">2군</span>'}<br><span class="text-dim">${faRemain}</span></div></div>
+            <div class="kpi-box"><div class="kpi-label">연봉 / 계약</div><div class="kpi-val num" style="font-size:12px">${isRetired || isOverseasForeigner ? '-' : `${fmtMoney(p.salary)}<br><span class="text-dim">${p.contractYears}년${p.contractOption?.plusYears ? `+${p.contractOption.plusYears}` : ''}</span>`}</div></div>
+            <div class="kpi-box"><div class="kpi-label">상태 / FA</div><div class="kpi-val" style="font-size:11px">${isRetired ? '<span class="text-sub">은퇴</span>' : isScoutCandidate ? '<span class="text-gold">영입 후보</span>' : (isCurrentlyOverseasKR || isOverseasForeigner) ? '<span class="text-blue">해외 리그</span>' : p.rosterLevel === 1 ? '<span class="text-green">1군</span>' : '<span class="text-sub">2군</span>'}<br><span class="text-dim">${faRemain}</span></div></div>
           </div>
 
           ${isScoutCandidate && p.prevLeagueStats ? `
@@ -473,6 +491,16 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
               return cls ? `<span class="${cls}">${esc(cap)}</span>` : esc(cap);
             }).join(', ')}</div>` : ''}
           </div>
+
+          ${!isRetired && p.contractDeal && (p.contractYears || 0) > 0 ? `
+            <div class="card mt-10" style="padding:9px 11px;border-color:rgba(234,185,91,0.35)">
+              <div class="row-between fs-11">
+                <span class="fw-700 text-gold">${p.contractDeal.type === 'PRE_FA' ? '📝 비FA 연장계약' : '✍️ 다년 계약'}</span>
+                <span class="tag blue">잔여 ${p.contractYears}년</span>
+              </div>
+              <div class="fs-12 fw-700 mt-6">${p.contractDeal.totalYears}년 총 ${fmtMoney(p.contractDeal.totalValue)} <span class="fs-11 text-sub">(연 ${fmtMoney(p.contractDeal.annualSalary)})</span></div>
+            </div>
+          ` : ''}
 
           ${p.injuryDays > 0 ? `<div class="card" style="border-color:rgba(235,87,94,0.4);padding:9px 11px"><span class="text-red fw-700">부상 리포트:</span> ${esc(p.injuryNote)} (복귀까지 약 ${p.injuryDays}일)</div>` : ''}
 
@@ -509,7 +537,7 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
               <table class="stat-table career-stat-table">
                 <thead>
                   ${pitcher
-                    ? `<tr><th class="left">시즌</th><th class="left">${isScoutCandidate ? '리그' : '팀'}</th><th>OVR</th><th>경기</th><th>선발</th><th>승</th><th>패</th><th>이닝</th><th>홀</th><th>세</th><th>삼진</th><th class="text-gold">ERA</th><th>QS</th><th>QS+</th><th>완투</th><th>완봉</th><th>사구</th><th>피안타</th><th>피홈런</th><th>폭투</th><th>승계%</th><th>평균구속</th><th>최대구속</th><th>평균RPM</th><th>최대RPM</th><th>dWAR</th><th>WAR</th><th>연봉</th></tr>`
+                    ? `<tr><th class="left">시즌</th><th class="left">${isScoutCandidate ? '리그' : '팀'}</th><th>OVR</th><th>경기</th><th>선발</th><th>승</th><th>패</th><th>이닝</th><th>삼진</th><th class="text-gold">ERA</th><th>WHIP</th><th>세</th><th>홀</th><th>QS</th><th>QS+</th><th>완투</th><th>완봉</th><th>사구</th><th>피안타</th><th>피홈런</th><th>폭투</th><th>승계%</th><th>평균구속</th><th>최대구속</th><th>평균RPM</th><th>최대RPM</th><th>dWAR</th><th>WAR</th><th>연봉</th></tr>`
                     : `<tr><th class="left">시즌</th><th class="left">${isScoutCandidate ? '리그' : '팀'}</th><th>OVR</th><th>경기</th><th>타수</th><th>안타</th><th>홈런</th><th>타점</th><th class="text-gold">타율</th><th>출루율</th><th>장타율</th><th>OPS</th><th>wRC+</th><th>득점</th><th>2루타</th><th>3루타</th><th>도루</th><th>볼넷</th><th>삼진</th><th>타석</th><th>수비율</th><th>보살</th><th>bWAR</th><th>dWAR</th><th>WAR</th><th>연봉</th></tr>`}
                 </thead>
                 <tbody>
@@ -559,7 +587,7 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
             return `
             <div class="card">
               <div class="card-title mb-6">수상 및 대기록</div>
-              <div class="chip-row" style="margin-bottom:0">
+              <div class="chip-row awards-chip-row" style="margin-bottom:0">
                 ${groupedItems.map(renderGroupChip).join('')}
                 ${ungrouped.map((a) => `<span class="tag gold">${esc(a)}</span>`).join('')}
                 ${p.milestones.map((m) => `<span class="tag green">🏆 ${esc(m)}</span>`).join('')}
@@ -571,8 +599,11 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
 
           ${hasPendingExt ? `
             <div class="card gold-border">
-              <div class="card-title mb-6">✅ 비FA 다년 연장계약 확정</div>
-              <div class="fs-12 text-gold fw-700">${p.pendingExtension.startYear}시즌부터 ${p.pendingExtension.years}년 · 연 ${fmtMoney(p.pendingExtension.annualSalary)} (총 ${fmtMoney(p.pendingExtension.annualSalary * p.pendingExtension.years)})</div>
+              <div class="card-head" style="margin-bottom:4px">
+                <div class="card-title">✅ 비FA 다년 연장계약 확정</div>
+                <span class="tag blue">잔여 ${p.pendingExtension.years}년</span>
+              </div>
+              <div class="fs-12 text-gold fw-700">${p.pendingExtension.startYear}시즌부터 ${p.pendingExtension.years}년 총 ${fmtMoney(p.pendingExtension.annualSalary * p.pendingExtension.years)} <span class="fs-11 text-sub">(연 ${fmtMoney(p.pendingExtension.annualSalary)})</span></div>
             </div>
           ` : ''}
 

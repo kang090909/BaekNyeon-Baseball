@@ -493,7 +493,7 @@ export function renderOffseasonHub(league, uiState, simRuntime) {
             <div class="card-title text-gold">🏛️ 명예의 전당 · 영구결번 직접 선정</div>
             <span class="tag gold">은퇴 후보 ${pendingHofCands.length}명</span>
           </div>
-          <div class="fs-11 text-sub mb-6">올해 은퇴한 주요 선수 중 명예의 전당 헌액 및 영구결번 대상을 직접 선택하세요.</div>
+          <div class="fs-11 text-sub mb-6">KBO 경력 종료 후 3년이 경과한 후보(국내·외국인) 중 명예의 전당 헌액 및 영구결번 대상을 직접 선택하세요.</div>
           ${pendingHofCands.map((c) => {
             const cTeam = c.primaryTeamId ? league.getTeam(c.primaryTeamId) : null;
             const pit = isPitcher(c.pos);
@@ -510,6 +510,7 @@ export function renderOffseasonHub(league, uiState, simRuntime) {
                       ${cTeam ? renderTeamLogo(cTeam, 14) : ''}
                       <span class="link-name">${esc(c.name)}</span>
                       <span class="fs-10 text-dim">${c.seasons}시즌</span>
+                      ${c.isForeign ? '<span class="tag blue">외국인</span>' : c.isAsiaQuarter ? '<span class="tag green">아시아쿼터</span>' : ''}
                       ${c.recommendedHof ? '<span class="tag gold">추천</span>' : ''}
                     </div>
                     <div class="fs-11 text-sub num">${cLine}</div>
@@ -1176,7 +1177,6 @@ export function renderOffseasonHub(league, uiState, simRuntime) {
         <div class="card-head">
           <div class="card-title">🎓 ${league.year + 1} 신인 드래프트 ${d?.classLabel ? `<span class="tag ${d.classLabel.includes('풍년') ? 'gold' : d.classLabel.includes('흉년') ? 'red' : ''}">${esc(d.classLabel)}</span>` : ''}</div>
           <div class="row" style="gap:6px">
-            <button class="btn btn-secondary btn-xs" data-action="toggle-stove-roster">내 로스터</button>
             ${d?.completed ? '<span class="tag green">완료</span>' : `<span class="tag gold">${d.currentRound}/${totalRounds}R · #${overallPick}</span>`}
           </div>
         </div>
@@ -2218,15 +2218,19 @@ function renderFinanceView(league) {
         <table class="stat-table">
           <thead><tr><th class="left">포지션</th><th class="left">선수</th><th>나이</th><th>잔여</th><th>연봉</th><th>WAR</th></tr></thead>
           <tbody>
-            ${players.slice(0, 20).map((p) => `
+            ${players.slice(0, 20).map((p) => {
+              const isExempt = p.isForeign || p.isAsiaQuarter;
+              const isLb = cap.larryBirdPlayer?.id === p.id;
+              return `
               <tr class="clickable" data-action="open-player" data-id="${p.id}">
                 <td class="left">${renderPosPill(p.pos)}</td>
-                <td class="left fw-700">${esc(p.name)}</td>
+                <td class="left fw-700">${esc(p.name)} ${isExempt ? '<span class="tag blue" style="font-size:9px;padding:0 4px">캡 제외</span>' : isLb ? '<span class="tag gold" style="font-size:9px;padding:0 4px">50%</span>' : ''}</td>
                 <td>${p.age}</td><td>${p.contractYears}년</td>
                 <td class="fw-700">${fmtMoney(p.salary)}</td>
                 <td class="text-gold">${fmtWar(p.stats.war)}</td>
               </tr>
-            `).join('')}
+            `;
+            }).join('')}
           </tbody>
         </table>
       </div>

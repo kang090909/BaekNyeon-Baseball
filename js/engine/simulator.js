@@ -796,14 +796,17 @@ export function simulateGame({
         const bBox = off.batBox ? (off.batBox.find((x) => x.id === slot.player.id) || off.batBox[slotIdx]) : null;
         off.batIdx += 1;
         const batter = slot.player;
-        const pitcher = def.pitcher;
-        const curPLog = def.pitcherLog[def.pitcherLog.length - 1];
-
         if (def.pitcherRuns >= 4 && outs < 3) {
+          const prevPitcher = def.pitcher;
           const onBase = (bases[0] ? 1 : 0) + (bases[1] ? 1 : 0) + (bases[2] ? 1 : 0);
           ensurePitcher(def, off, inning, curEvents, onBase);
-          inheritedLeft = onBase;
+          if (def.pitcher !== prevPitcher) {
+            inheritedLeft = onBase;
+          }
         }
+
+        const pitcher = def.pitcher;
+        const curPLog = def.pitcherLog[def.pitcherLog.length - 1];
 
         const isStarter = curPLog.isStarter;
         const fatigueStart = isStarter ? (10 + (pitcher.ratings.stamina - 45) * 0.16) : 3;
@@ -1175,7 +1178,7 @@ export function simulateGame({
           curPLog.er += earnedNow;
           if (inheritedLeft > 0 && recordStats) {
             const scoredInh = Math.min(inheritedLeft, runsScored);
-            pitcher.stats.irs += scoredInh;
+            pitcher.stats.irs = Math.min((pitcher.stats.ir || 0), (pitcher.stats.irs || 0) + scoredInh);
             inheritedLeft -= scoredInh;
           }
           if (bBox && outcome !== 'FO') bBox.rbi += runsScored;

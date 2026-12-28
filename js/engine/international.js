@@ -541,6 +541,60 @@ export function ensureOverseasKoreanHistoryUpToYear(league, targetYear) {
   }
 }
 
+export function ensureOverseasForeignerHistoryUpToYear(league, targetYear) {
+  const yrTarget = Number(targetYear || league.year || 2026);
+  const startYr = league.startYear || 2026;
+  const rng = league.rng;
+  for (const f of league.overseasForeigners || []) {
+    if (!f || f.retired) continue;
+    f.history = f.history || [];
+    const lastHistYr = f.history.length ? Math.max(...f.history.map((h) => Number(h.year || 0))) : (f.leftKboYear || yrTarget);
+    if (lastHistYr >= yrTarget) continue;
+    const totalMissing = yrTarget - lastHistYr;
+    for (let i = 0; i < totalMissing; i++) {
+      const y = lastHistYr + 1 + i;
+      if (!f.history.some((h) => Number(h.year) === y)) {
+        appendOverseasSeasonHistory(f, y, rng, i, totalMissing, startYr);
+      }
+    }
+    f.history.sort((a, b) => Number(a.year || 0) - Number(b.year || 0));
+  }
+}
+
+export function updateOverseasForeignersOffseason(league) {
+  league.overseasForeigners = league.overseasForeigners || [];
+  ensureOverseasForeignerHistoryUpToYear(league, league.year);
+  const stillPlaying = [];
+  for (const f of league.overseasForeigners) {
+    if (!f) continue;
+    if (f.retired) {
+      league.recordCareerArchive?.(f);
+      continue;
+    }
+    f.age += 1;
+    for (const k of Object.keys(f.ratings || {})) {
+      const drift = f.age <= 29 ? league.rng.gaussian(0.3, 1.8) : f.age >= 33 ? league.rng.gaussian(-2.4, 2.0) : league.rng.gaussian(-0.7, 1.6);
+      f.ratings[k] = clamp(Math.round((f.ratings[k] || 60) + drift), 28, 99);
+    }
+    const ovr = calcOVR(f);
+    const retProb = f.age >= 41 ? 1.0
+      : f.age >= 39 ? 0.65
+      : f.age >= 37 ? 0.38
+      : f.age >= 35 ? (ovr < 66 ? 0.35 : 0.16)
+      : (ovr < 56 ? 0.45 : 0);
+    if (retProb > 0 && league.rng.chance(retProb)) {
+      f.retired = true;
+      f.retiredYear = league.year;
+      f.teamId = null;
+      f.stats = createEmptyStats(league.year, null);
+      league.recordCareerArchive?.(f);
+    } else {
+      stillPlaying.push(f);
+    }
+  }
+  league.overseasForeigners = stillPlaying;
+}
+
 export function backfillAllOverseasHistories(league, targetYear = null) {
   const defaultEndYr = (league.phase === 'OFFSEASON' || league.phase === 'POSTSEASON' || (league.currentDay || 0) >= (league.seasonGames || 144))
     ? (league.year || 2026)
@@ -576,6 +630,7 @@ export function backfillAllOverseasHistories(league, targetYear = null) {
     ensureCountryRosterUpToYear(league, countryName, endYr);
   }
   ensureOverseasKoreanHistoryUpToYear(league, endYr);
+  ensureOverseasForeignerHistoryUpToYear(league, endYr);
 }
 
 export function getOrCreateCountryRoster(league, countryName) {
@@ -818,8 +873,9 @@ export function createInitialOverseasKoreans(rng, nextIdFn, year, usedNames = nu
 }
 
 export function updateOverseasKoreansOffseason(league) {
-  // 해외 국가대표 영속 선수단도 매년 함께 성장/성적 누적/은퇴/세대교체!
+  // 해외 국가대표 영속 선수단 + 해외 진출 외국인 선수도 매년 함께 성장/성적 누적/은퇴!
   advanceWorldNationalRosters(league);
+  updateOverseasForeignersOffseason(league);
   // 누락된 과거 연도부터 올해(league.year)까지 해외파 성적 일괄 보충!
   ensureOverseasKoreanHistoryUpToYear(league, league.year);
 
@@ -884,7 +940,16 @@ export function updateOverseasKoreansOffseason(league) {
         continue;
       }
     }
-    if (p.age <= 39 && (ovr >= 56 || p.postedFromKboYear || p.leftVia)) nextPool.push(p);
+    if (p.age <= 39 && (ovr >= 56 || p.postedFromKboYear || p.leftVia)) {
+      nextPool.push(p);
+    } else if (p.postedFromKboYear || p.leftVia || (p.career?.pa || 0) > 0 || (p.career?.outs || 0) > 0) {
+      // KBO 경력이 있는 해외파 선수가 해외에서 은퇴 시 커리어 아카이브 보존 (TOP 100 & 명전 3년 후 자격 유지!)
+      p.retired = true;
+      p.retiredYear = league.year;
+      p.teamId = null;
+      p.stats = createEmptyStats(league.year, null);
+      league.recordCareerArchive?.(p);
+    }
   }
 
   const used = league.getUsedNameSet();

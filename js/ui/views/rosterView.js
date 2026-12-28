@@ -127,6 +127,7 @@ export function renderRosterView(league, uiState) {
           <td>${m.ipStr}</td>
           <td>${p.stats.pso || 0}</td>
           <td>${fmtEra(m.era)}</td>
+          <td>${Number(m.whip || 0).toFixed(2)}</td>
           <td class="text-gold">${fmtWar(p.stats.war)}</td>
         </tr>
       `;
@@ -149,8 +150,9 @@ export function renderRosterView(league, uiState) {
           <td>${p.age}</td>
           <td>${calcOVR(p)}${renderOvrTrend(p)}</td>
           <td>${p.stats.pg || 0}</td>
-          <td>${p.stats.hld}홀/${p.stats.sv}세</td>
           <td>${fmtEra(m.era)}</td>
+          <td>${Number(m.whip || 0).toFixed(2)}</td>
+          <td>${p.stats.sv}세/${p.stats.hld}홀</td>
           <td class="text-gold">${fmtWar(p.stats.war)}</td>
         </tr>
       `;
@@ -209,7 +211,7 @@ export function renderRosterView(league, uiState) {
             </div>
             <div class="table-wrap">
               <table class="stat-table">
-                <thead><tr><th class="left">보직</th><th class="left">선수</th><th>나이</th><th>오버롤</th><th>경기</th><th>승-패</th><th>이닝</th><th>삼진</th><th>ERA</th><th>WAR</th></tr></thead>
+                <thead><tr><th class="left">보직</th><th class="left">선수</th><th>나이</th><th>오버롤</th><th>경기</th><th>승-패</th><th>이닝</th><th>삼진</th><th>ERA</th><th>WHIP</th><th>WAR</th></tr></thead>
                 <tbody>${rotRows}</tbody>
               </table>
             </div>
@@ -219,7 +221,7 @@ export function renderRosterView(league, uiState) {
             <div class="card-title mb-6">🔥 1군 불펜 (${depth.bullpen.length}명)</div>
             <div class="table-wrap">
               <table class="stat-table">
-                <thead><tr><th class="left">보직</th><th class="left">선수</th><th>나이</th><th>오버롤</th><th>경기</th><th>홀/세</th><th>ERA</th><th>WAR</th></tr></thead>
+                <thead><tr><th class="left">보직</th><th class="left">선수</th><th>나이</th><th>오버롤</th><th>경기</th><th>ERA</th><th>WHIP</th><th>세/홀</th><th>WAR</th></tr></thead>
                 <tbody>${bpRows}</tbody>
               </table>
             </div>

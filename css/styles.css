@@ -467,6 +467,16 @@ button, input, select {
 .tag.red { background: var(--red-soft); color: #ff858b; }
 .tag.blue { background: var(--blue-soft); color: var(--blue); }
 
+.awards-chip-row .tag {
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  line-height: 1.38;
+  text-align: left;
+  padding: 4px 8px;
+}
+
 .grade-badge {
   display: inline-flex;
   align-items: center;

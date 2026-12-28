@@ -114,6 +114,8 @@ export function buildBingoPlayerPool(league) {
   };
 
   for (const p of league.players || []) upsert(p, true);
+  for (const ok of league.overseasKoreans || []) upsert(ok, false);
+  for (const ofn of league.overseasForeigners || []) upsert(ofn, false);
   for (const a of league.careerArchive || []) upsert(a, false);
   for (const h of league.hof || []) upsert(h, false);
 

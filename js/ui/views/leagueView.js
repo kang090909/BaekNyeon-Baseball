@@ -471,30 +471,34 @@ export function renderLeagueView(league, uiState) {
     `;
   }
 
-  // --- 투수 기록 (요청 순서: 경기 선발 승 패 이닝 홀드 세이브 탈삼진 ERA 순!) ---
+  // --- 투수 기록 (경기 선발 승 패 이닝 탈삼진 ERA WHIP 세이브 홀드 QS 구속 WAR 순!) ---
   if (sub === 'pitchers') {
     const sort = uiState.pitSort || 'war';
     const minOuts = Math.max(9, Math.floor((league.currentDay || 1) * 2.5));
+    const lowerBetter = sort === 'era' || sort === 'whip';
     const cols = [
       { key: 'pg', lbl: '경기' }, { key: 'gs', lbl: '선발' }, { key: 'w', lbl: '승' },
-      { key: 'l', lbl: '패' }, { key: 'outs', lbl: '이닝' }, { key: 'hld', lbl: '홀드' },
-      { key: 'sv', lbl: '세이브' }, { key: 'pso', lbl: '탈삼진' }, { key: 'era', lbl: 'ERA' },
+      { key: 'l', lbl: '패' }, { key: 'outs', lbl: '이닝' }, { key: 'pso', lbl: '탈삼진' },
+      { key: 'era', lbl: 'ERA' }, { key: 'whip', lbl: 'WHIP' },
+      { key: 'sv', lbl: '세이브' }, { key: 'hld', lbl: '홀드' },
       { key: 'qs', lbl: 'QS' }, { key: 'velo', lbl: '구속' }, { key: 'war', lbl: 'WAR' }
     ];
     const getVal = (row, k) => {
       if (k === 'era') return row.m.era;
+      if (k === 'whip') return row.m.whip;
       if (k === 'velo') return row.v?.avgVelo || 0;
       return row.p.stats[k] || 0;
     };
     const pitchers = league.players
-      .filter((p) => p.teamId && isPitcher(p.pos) && p.stats.outs >= (sort === 'era' ? minOuts : 3))
+      .filter((p) => p.teamId && isPitcher(p.pos) && p.stats.outs >= (lowerBetter ? minOuts : 3))
       .map((p) => ({ p, m: calcPitchingMetrics(p.stats, p), v: getPitcherVeloRpm(p) }))
-      .sort((a, b) => sort === 'era' ? getVal(a, sort) - getVal(b, sort) : getVal(b, sort) - getVal(a, sort))
+      .sort((a, b) => lowerBetter ? getVal(a, sort) - getVal(b, sort) : getVal(b, sort) - getVal(a, sort))
       .slice(0, 40);
 
     const fmtCell = (row, k) => {
       if (k === 'outs') return row.m.ipStr;
       if (k === 'era') return fmtEra(row.m.era);
+      if (k === 'whip') return Number(row.m.whip || 0).toFixed(2);
       if (k === 'velo') return row.v ? row.v.avgVelo : '-';
       if (k === 'war') return fmtWar(row.p.stats.war);
       return row.p.stats[k] || 0;
@@ -513,7 +517,7 @@ export function renderLeagueView(league, uiState) {
                 <th class="left">#</th><th class="left top100-name-td">선수</th><th>팀</th>
                 ${cols.map((c) => {
                   const active = sort === c.key;
-                  const arrow = active ? (c.key === 'era' ? ' ▲' : ' ▼') : '';
+                  const arrow = active ? ((c.key === 'era' || c.key === 'whip') ? ' ▲' : ' ▼') : '';
                   return `<th class="sortable-th ${active ? 'active' : ''}" data-action="set-ui" data-key="pitSort" data-val="${c.key}">${c.lbl}${arrow}</th>`;
                 }).join('')}
               </tr>
