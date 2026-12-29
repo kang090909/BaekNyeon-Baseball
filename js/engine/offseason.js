@@ -1991,7 +1991,7 @@ export function prepareRosterAndForeignPhase(league) {
         p.affection = clamp((p.affection || 60) + 8, 0, 100);
         const total = p.salary * p.contractYears;
         p.contractDeal = { type: 'FA', signedYear: league.year, startYear: league.year + 1, totalYears: p.contractYears, annualSalary: p.salary, totalValue: total };
-        league.recordContractHigh(p, p.salary, total, { isNewDeal: true });
+        league.recordContractHigh(p, p.salary, total, { isNewDeal: true, years: p.contractYears });
         league.addNews(`[FA 사전 잔류] ${league.getTeam(oldTeamId)?.fullName}, ${p.name}(${p.pos})과 시장 개장 전 ${p.contractYears}년 ${(total / 10000).toFixed(1)}억 원 재계약!`, 'accent');
         continue;
       }
@@ -2063,9 +2063,12 @@ export function prepareRosterAndForeignPhase(league) {
           ok.salary = retSalary;
           ok.contractYears = retYears;
           ok.stats = createEmptyStats(league.year + 1, origTid);
+          const retTot = retSalary * retYears;
+          ok.contractDeal = { type: 'FA', signedYear: league.year, startYear: league.year + 1, totalYears: retYears, annualSalary: retSalary, totalValue: retTot };
           league.players.push(ok);
+          league.recordContractHigh(ok, retSalary, retTot, { isNewDeal: true, years: retYears });
           league.trimTeamToRosterLimit?.(origTid, ok.id);
-          league.addNews(`[포스팅 원소속 복귀] ${origTeam?.fullName}, ${ok.originLeague} 출신 ${ok.name}(${ok.pos})과 ${retYears}년 총액 ${((retSalary * retYears) / 10000).toFixed(1)}억 원 원소속 복귀 계약!`, 'gold');
+          league.addNews(`[포스팅 원소속 복귀] ${origTeam?.fullName}, ${ok.originLeague} 출신 ${ok.name}(${ok.pos})과 ${retYears}년 총액 ${(retTot / 10000).toFixed(1)}억 원 원소속 복귀 계약!`, 'gold');
         }
       } else {
         // FA 해외 진출 선수 복귀: 원소속 제한 없이 전체 10개 구단 자유 경쟁 FA!
@@ -2117,7 +2120,7 @@ export function prepareRosterAndForeignPhase(league) {
         star.affection = clamp((star.affection || 60) + 12, 0, 100);
         const total = overpaySal * extYears;
         star.contractDeal = { type: 'PRE_FA', signedYear: league.year, startYear: league.year + 1, totalYears: extYears, annualSalary: overpaySal, totalValue: total };
-        league.recordContractHigh(star, overpaySal, total, { isNewDeal: true });
+        league.recordContractHigh(star, overpaySal, total, { isNewDeal: true, years: extYears });
         league.addNews(`[비FA 연장계약] ${t.fullName}, ${star.name}(${star.pos})과 ${extYears}년 총액 ${(total / 10000).toFixed(1)}억 원 대형 다년계약 체결!`, 'gold');
       }
     }
@@ -2922,7 +2925,7 @@ export function attemptPreFAExtension(league, playerId, years, annualSalary) {
     p.preFACooldownGames = 0;
     p.affection = clamp((p.affection || 60) + 12, 0, 100);
     const total = parsedAnnual * parsedYears;
-    league.recordContractHigh(p, parsedAnnual, total, { isNewDeal: true });
+    league.recordContractHigh(p, parsedAnnual, total, { isNewDeal: true, years: parsedYears });
     league.addNews(`[비FA 다년계약] ${league.getTeam(league.userTeamId).fullName}, ${p.name}과 ${startYear}시즌부터 ${parsedYears}년 총액 ${(total / 10000).toFixed(1)}억 원 연장계약 체결!`, 'gold');
     return {
       ok: true,
@@ -3019,7 +3022,7 @@ export function attemptUserPreFAReSign(league, playerId, { years, annualSalary }
     p.affection = clamp((p.affection || 60) + 10, 0, 100);
     p.stats = createEmptyStats(league.year + 1, league.userTeamId);
     p.contractDeal = { type: 'FA', signedYear: league.year, startYear: league.year + 1, totalYears: years, annualSalary, totalValue: totalOffer };
-    league.recordContractHigh(p, annualSalary, totalOffer, { isNewDeal: true });
+    league.recordContractHigh(p, annualSalary, totalOffer, { isNewDeal: true, years });
     league.addNews(`[FA 사전 잔류] ${userTeam.fullName}, ${p.name}(${p.pos})과 시장 개장 전 ${years}년 총액 ${(totalOffer / 10000).toFixed(1)}억 원 재계약!`, 'gold');
     return { ok: true, signed: true, msg: `${p.name} 선수와 FA 개장 전 사전 재계약에 성공했습니다!` };
   }
@@ -3146,7 +3149,7 @@ export function bidOnFreeAgent(league, playerId, { years, annualSalary, optionBo
 
     const totalVal = guaranteedTotal + optionBonus * years;
     player.contractDeal = { type: 'FA', signedYear: league.year, startYear: league.year + 1, totalYears: years, annualSalary: player.salary, totalValue: totalVal };
-    league.recordContractHigh(player, player.salary, totalVal, { isNewDeal: true });
+    league.recordContractHigh(player, player.salary, totalVal, { isNewDeal: true, years });
     fm.transfers.unshift({
       round: fm.round, playerId: player.id, name: player.name, pos: player.pos, faGrade: player.faGrade,
       fromTeamId: player.prevTeamId || null, toTeamId: league.userTeamId, years, totalVal, isReSign: isFormer
@@ -3409,7 +3412,7 @@ export function stepSingleAIFATeam(league) {
 
       const totalVal = target.salary * target.contractYears;
       target.contractDeal = { type: 'FA', signedYear: league.year, startYear: league.year + 1, totalYears: target.contractYears, annualSalary: target.salary, totalValue: totalVal };
-      league.recordContractHigh(target, target.salary, totalVal, { isNewDeal: true });
+      league.recordContractHigh(target, target.salary, totalVal, { isNewDeal: true, years: target.contractYears });
       const tagTxt = isReSign ? '원소속 잔류' : '이적';
       fm.transfers.unshift({
         round: fm.round, playerId: target.id, name: target.name, pos: target.pos, faGrade: target.faGrade,
@@ -3621,7 +3624,7 @@ export function resolveRemainingFreeAgents(league) {
       p.stats = createEmptyStats(league.year + 1, chosen.id);
       const finTot = p.salary * p.contractYears;
       p.contractDeal = { type: 'FA', signedYear: league.year, startYear: league.year + 1, totalYears: p.contractYears, annualSalary: p.salary, totalValue: finTot };
-      league.recordContractHigh(p, p.salary, finTot, { isNewDeal: true });
+      league.recordContractHigh(p, p.salary, finTot, { isNewDeal: true, years: p.contractYears });
       fm.transfers.unshift({
         round: fm.round, playerId: p.id, name: p.name, pos: p.pos, faGrade: p.faGrade,
         fromTeamId: p.prevTeamId || null, toTeamId: chosen.id, years: p.contractYears, totalVal: p.salary * p.contractYears, isReSign

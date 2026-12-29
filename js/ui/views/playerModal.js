@@ -492,15 +492,56 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
             }).join(', ')}</div>` : ''}
           </div>
 
-          ${!isRetired && p.contractDeal && (p.contractYears || 0) > 0 ? `
-            <div class="card mt-10" style="padding:9px 11px;border-color:rgba(234,185,91,0.35)">
-              <div class="row-between fs-11">
-                <span class="fw-700 text-gold">${p.contractDeal.type === 'PRE_FA' ? '📝 비FA 연장계약' : '✍️ 다년 계약'}</span>
-                <span class="tag blue">잔여 ${p.contractYears}년</span>
-              </div>
-              <div class="fs-12 fw-700 mt-6">${p.contractDeal.totalYears}년 총 ${fmtMoney(p.contractDeal.totalValue)} <span class="fs-11 text-sub">(연 ${fmtMoney(p.contractDeal.annualSalary)})</span></div>
-            </div>
-          ` : ''}
+          ${(() => {
+            if (isRetired || isOverseasForeigner) return '';
+            const cards = [];
+            if (hasPendingExt) {
+              const ext = p.pendingExtension;
+              cards.push(`
+                <div class="card gold-border mt-10" style="padding:9px 11px">
+                  <div class="row-between fs-11">
+                    <span class="fw-700 text-gold">✅ 비FA 연장계약 확정 (${ext.startYear}시즌부터)</span>
+                    <span class="tag blue">잔여 ${ext.years}년</span>
+                  </div>
+                  <div class="fs-12 fw-700 mt-6">${ext.years}년 총 ${fmtMoney(ext.annualSalary * ext.years)} <span class="fs-11 text-sub">(연 ${fmtMoney(ext.annualSalary)})</span></div>
+                </div>
+              `);
+            }
+            let deal = p.contractDeal || null;
+            if (!deal && !p.isForeign && !p.isAsiaQuarter && (p.contractYears || 0) > 1) {
+              // 기존(v81 이전) 세이브에서 체결된 연장/FA 다년계약도 총 기간·총액·잔여 년수 자동 복원 표시!
+              const kboHist = (p.history || []).filter((h) => !h.isOverseas);
+              let prevSameSal = 0;
+              for (let i = kboHist.length - 1; i >= 0; i--) {
+                if (Math.abs((kboHist[i].salary || 0) - (p.salary || 0)) < 500) prevSameSal += 1;
+                else break;
+              }
+              const optYrs = Number(p.contractOption?.dealYears || 0);
+              const signedY = Number(p.preFAExtendedYear || p.faSignedYear || 0);
+              const elapsedByYear = signedY > 0 ? Math.max(0, (league.year || 2026) - signedY - 1) : 0;
+              const estTotalYears = Math.max(p.contractYears, optYrs, p.contractYears + Math.max(prevSameSal, elapsedByYear));
+              const isPreFaDeal = Boolean(p.preFAExtendedYear || (p.faCount || 0) === 0);
+              deal = {
+                type: isPreFaDeal ? 'PRE_FA' : 'FA',
+                totalYears: estTotalYears,
+                annualSalary: p.salary,
+                totalValue: p.salary * estTotalYears
+              };
+            }
+            if (deal && (p.contractYears || 0) > 0) {
+              const title = deal.type === 'PRE_FA' ? '📝 비FA 연장계약' : '✍️ FA 다년계약';
+              cards.push(`
+                <div class="card mt-10" style="padding:9px 11px;border-color:rgba(234,185,91,0.4)">
+                  <div class="row-between fs-11">
+                    <span class="fw-700 text-gold">${title}</span>
+                    <span class="tag blue">잔여 ${p.contractYears}년${p.contractOption?.plusYears ? ` (+${p.contractOption.plusYears})` : ''}</span>
+                  </div>
+                  <div class="fs-12 fw-700 mt-6">${deal.totalYears}년 총 ${fmtMoney(deal.totalValue)} <span class="fs-11 text-sub">(연 ${fmtMoney(deal.annualSalary)})</span></div>
+                </div>
+              `);
+            }
+            return cards.join('');
+          })()}
 
           ${p.injuryDays > 0 ? `<div class="card" style="border-color:rgba(235,87,94,0.4);padding:9px 11px"><span class="text-red fw-700">부상 리포트:</span> ${esc(p.injuryNote)} (복귀까지 약 ${p.injuryDays}일)</div>` : ''}
 
@@ -596,16 +637,6 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
             </div>
             `;
           })()}
-
-          ${hasPendingExt ? `
-            <div class="card gold-border">
-              <div class="card-head" style="margin-bottom:4px">
-                <div class="card-title">✅ 비FA 다년 연장계약 확정</div>
-                <span class="tag blue">잔여 ${p.pendingExtension.years}년</span>
-              </div>
-              <div class="fs-12 text-gold fw-700">${p.pendingExtension.startYear}시즌부터 ${p.pendingExtension.years}년 총 ${fmtMoney(p.pendingExtension.annualSalary * p.pendingExtension.years)} <span class="fs-11 text-sub">(연 ${fmtMoney(p.pendingExtension.annualSalary)})</span></div>
-            </div>
-          ` : ''}
 
           ${canPreFA && !uiState?.inMatchScreen ? `
             <div class="card gold-border">

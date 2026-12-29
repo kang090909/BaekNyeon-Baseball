@@ -3774,8 +3774,11 @@ export class League {
       p.salary = req.salary;
       p.contractYears = req.years;
       p.stats = createEmptyStats(this.year + 1, this.userTeamId);
+      const retTot = req.salary * req.years;
+      p.contractDeal = { type: 'FA', signedYear: this.year, startYear: this.year + 1, totalYears: req.years, annualSalary: req.salary, totalValue: retTot };
       if (!this.players.some((x) => x.id === p.id)) this.players.push(p);
-      this.addNews(`[포스팅 원소속 복귀] ${this.getTeam(this.userTeamId).fullName}, ${p.name}(${p.pos})과 ${req.years}년 총액 ${((req.salary * req.years) / 10000).toFixed(1)}억 원 복귀 계약!`, 'gold');
+      this.recordContractHigh(p, req.salary, retTot, { isNewDeal: true, years: req.years });
+      this.addNews(`[포스팅 원소속 복귀] ${this.getTeam(this.userTeamId).fullName}, ${p.name}(${p.pos})과 ${req.years}년 총액 ${(retTot / 10000).toFixed(1)}억 원 복귀 계약!`, 'gold');
       return { ok: true, msg: `${p.name} 선수가 원소속팀으로 복귀 계약을 체결했습니다!` };
     }
     req.resolved = true;
@@ -3956,64 +3959,256 @@ export class League {
     if (this.tradeHistory.length > 600) this.tradeHistory.length = 600;
   }
 
-  recordContractHigh(p, annualSalary, totalValue, { isNewDeal = false } = {}) {
+  recordContractHigh(p, annualSalary, totalValue, { isNewDeal = false, years = 0 } = {}) {
     if (!p || p.isForeign || p.isAsiaQuarter) return; // 외국인·아시아쿼터는 역대 최고 연봉/총액 후보 제외!
-    if (!annualSalary || annualSalary < 50000) return;
+    if (!annualSalary || annualSalary < 10000) return;
     const tShort = this.getTeam(p.teamId)?.short || '';
     if (!tShort) return; // 소속 구단이 없는(방출/무소속) 상태 기록 차단!
     this.maxContracts = this.maxContracts || { maxSalary: [], maxTotal: [] };
-    const upsert = (arr, val) => {
-      if (!val || val < 50000) return;
-      // 동일 선수·동일 금액의 다년계약 중복 등록 원천 차단!
-      const sameDeal = arr.find((x) => x.playerId === p.id && Math.abs((x.val || 0) - val) < 500);
-      if (sameDeal) {
-        if (!sameDeal.teamShort) sameDeal.teamShort = tShort;
-        return;
+
+    // 1) 역대 최고 연봉: 동일 선수는 커리어 최고 연봉 1건만 유지 (동일 금액은 최초 달성 연도 유지 -> TOP 5 중복 없이 표시!)
+    const salArr = this.maxContracts.maxSalary;
+    const prevSal = salArr.find((x) => x.playerId === p.id);
+    if (prevSal) {
+      if (annualSalary > (prevSal.val || 0) + 499) {
+        prevSal.val = annualSalary;
+        prevSal.year = this.year;
+        prevSal.teamShort = tShort;
+        prevSal.name = p.name;
+        prevSal.pos = p.pos;
+      } else if (Math.abs((prevSal.val || 0) - annualSalary) < 500) {
+        if (!prevSal.teamShort) prevSal.teamShort = tShort;
+        if (this.year < (prevSal.year || 9999)) prevSal.year = this.year;
       }
-      const sameYear = arr.find((x) => x.playerId === p.id && x.year === this.year);
+    } else {
+      salArr.push({ playerId: p.id, name: p.name, pos: p.pos, teamShort: tShort, year: this.year, val: annualSalary });
+    }
+    salArr.sort((a, b) => (b.val || 0) - (a.val || 0) || (a.year || 0) - (b.year || 0));
+    if (salArr.length > 30) salArr.length = 30;
+
+    // 2) 역대 최고 계약 총액: 신규 계약 체결(isNewDeal) 시에만 기록 (매년 시즌 개막 시 잔여 계약금 반복 등록 원천 차단!)
+    // 동일 선수라도 다른 연도에 실제로 새 대형 계약을 다시 체결한 경우(동일 금액·감액 포함)는 모두 별도 기록으로 보존!
+    if (isNewDeal && totalValue >= 10000) {
+      const totArr = this.maxContracts.maxTotal;
+      const dealYears = Math.max(1, Number(years) || Number(p.contractDeal?.totalYears) || Number(p.pendingExtension?.years) || Number(p.contractYears) || 1);
+      const sameYear = totArr.find((x) => x.playerId === p.id && x.year === this.year);
       if (sameYear) {
-        if (val > sameYear.val) { sameYear.val = val; sameYear.teamShort = tShort; }
+        if (totalValue > (sameYear.val || 0)) {
+          sameYear.val = totalValue;
+          sameYear.teamShort = tShort;
+          sameYear.years = Math.max(sameYear.years || 1, dealYears);
+        }
+        if (!sameYear.teamShort) sameYear.teamShort = tShort;
+        sameYear.isNewDeal = true;
       } else {
-        arr.push({ playerId: p.id, name: p.name, pos: p.pos, teamShort: tShort, year: this.year, val });
+        totArr.push({ playerId: p.id, name: p.name, pos: p.pos, teamShort: tShort, year: this.year, val: totalValue, years: dealYears, isNewDeal: true });
       }
-      arr.sort((a, b) => (b.val || 0) - (a.val || 0) || (a.year || 0) - (b.year || 0));
-      if (arr.length > 25) arr.length = 25;
-    };
-    upsert(this.maxContracts.maxSalary, annualSalary);
-    if (isNewDeal || (p.contractYears || 1) <= 1) {
-      upsert(this.maxContracts.maxTotal, totalValue);
+      totArr.sort((a, b) => (b.val || 0) - (a.val || 0) || (a.year || 0) - (b.year || 0));
+      if (totArr.length > 30) totArr.length = 30;
     }
   }
 
-  // 기존 세이브의 역대 최고 연봉/총액 데이터 정화 (외국인 제거 · 빈 구단명 보정/제거 · 동일 계약 중복 제거!)
+  // 기존 세이브의 역대 최고 연봉/총액 데이터 정화 + 국내 선수 전체 연봉 기록 백필 + 동일 계약 잔여기간 중복 제거!
   sanitizeMaxContracts() {
-    if (!this.maxContracts) { this.maxContracts = { maxSalary: [], maxTotal: [] }; return; }
-    const cleanList = (arr) => {
-      const seenDeal = new Set();
-      const out = [];
-      const ordered = [...(arr || [])].sort((a, b) => (a?.year || 0) - (b?.year || 0));
-      for (const item of ordered) {
-        if (!item || !item.playerId || !(item.val > 0)) continue;
-        const p = this.getPlayer(item.playerId);
-        if (p && (p.isForeign || p.isAsiaQuarter)) continue;
-        if (!p && /\s/.test(String(item.name || '').trim())) continue;
-        let teamShort = String(item.teamShort || '').trim();
-        if (!teamShort && p) {
-          const histMatch = (p.history || []).find((h) => Number(h.year) === Number(item.year) && !h.isOverseas);
-          const tid = histMatch?.teamId || p.teamId || p.primaryTeamId;
-          teamShort = tid ? (this.getTeam(tid)?.short || '') : '';
-        }
-        if (!teamShort) continue;
-        const key = `${item.playerId}_${Math.round((item.val || 0) / 500)}`;
-        if (seenDeal.has(key)) continue;
-        seenDeal.add(key);
-        out.push({ ...item, teamShort });
+    this.maxContracts = this.maxContracts || { maxSalary: [], maxTotal: [] };
+
+    const allDom = [];
+    const seenPid = new Set();
+    for (const list of [this.players, this.retiredPlayers, this.overseasKoreans]) {
+      for (const p of list || []) {
+        if (!p || !p.id || seenPid.has(p.id)) continue;
+        seenPid.add(p.id);
+        if (p.isForeign || p.isAsiaQuarter) continue;
+        allDom.push(p);
       }
-      out.sort((a, b) => (b.val || 0) - (a.val || 0) || (a.year || 0) - (b.year || 0));
-      return out.slice(0, 25);
+    }
+
+    const resolveTeamShort = (p, year, rawShort) => {
+      const s = String(rawShort || '').trim();
+      if (s) return s;
+      if (!p) return '';
+      const histMatch = (p.history || []).find((h) => Number(h.year) === Number(year) && !h.isOverseas && h.teamId)
+        || (p.history || []).find((h) => Number(h.year) === Number(year) + 1 && !h.isOverseas && h.teamId);
+      const tid = histMatch?.teamId || p.teamId || p.primaryTeamId;
+      return tid ? (this.getTeam(tid)?.short || '') : '';
     };
-    this.maxContracts.maxSalary = cleanList(this.maxContracts.maxSalary);
-    this.maxContracts.maxTotal = cleanList(this.maxContracts.maxTotal);
+
+    const getKboSalaryAt = (p, yr) => {
+      if (!p) return 0;
+      const h = (p.history || []).find((x) => Number(x.year) === Number(yr) && !x.isOverseas);
+      if (h && Number(h.salary) > 0) return Number(h.salary);
+      if (Number(yr) === Number(this.year) && p.teamId && !p.retired && Number(p.salary) > 0) return Number(p.salary);
+      return 0;
+    };
+
+    // 1) 역대 최고 연봉: 기존 국내 기록 + 전체 국내 선수 KBO 커리어/현재 연봉 스캔 (선수당 커리어 최고 1건, 항상 풀 TOP 5 보장!)
+    const salMap = new Map();
+    const putSal = (playerId, name, pos, teamShort, year, val) => {
+      if (!playerId || !teamShort || !(val >= 10000)) return;
+      const prev = salMap.get(playerId);
+      if (!prev) {
+        salMap.set(playerId, { playerId, name, pos, teamShort, year, val });
+      } else if (val > (prev.val || 0) + 499) {
+        salMap.set(playerId, { playerId, name: name || prev.name, pos: pos || prev.pos, teamShort, year, val });
+      } else if (Math.abs((prev.val || 0) - val) < 500 && year < (prev.year || 9999)) {
+        prev.year = year;
+        prev.teamShort = teamShort || prev.teamShort;
+      }
+    };
+
+    for (const item of this.maxContracts.maxSalary || []) {
+      if (!item || !item.playerId || !(item.val >= 10000)) continue;
+      const p = this.getPlayer(item.playerId);
+      if (p && (p.isForeign || p.isAsiaQuarter)) continue;
+      if (!p && /\s/.test(String(item.name || '').trim())) continue;
+      const tShort = resolveTeamShort(p, item.year, item.teamShort);
+      if (!tShort) continue;
+      putSal(item.playerId, p?.name || item.name, p?.pos || item.pos, tShort, item.year, item.val);
+    }
+
+    for (const p of allDom) {
+      for (const h of p.history || []) {
+        if (!h || h.isOverseas || !(Number(h.salary) >= 10000)) continue;
+        const tShort = resolveTeamShort(p, h.year, h.teamId ? (this.getTeam(h.teamId)?.short || '') : '');
+        if (tShort) putSal(p.id, p.name, p.pos, tShort, Number(h.year), Number(h.salary));
+      }
+      if (p.teamId && !p.retired && Number(p.salary) >= 10000) {
+        const tShort = this.getTeam(p.teamId)?.short || '';
+        if (tShort) putSal(p.id, p.name, p.pos, tShort, this.year, Number(p.salary));
+      }
+      if (p.contractDeal && Number(p.contractDeal.annualSalary) >= 10000) {
+        const yr = Number(p.contractDeal.signedYear) || this.year;
+        const tShort = resolveTeamShort(p, yr, '');
+        if (tShort) putSal(p.id, p.name, p.pos, tShort, yr, Number(p.contractDeal.annualSalary));
+      }
+      if (p.pendingExtension && Number(p.pendingExtension.annualSalary) >= 10000) {
+        const yr = Number(p.pendingExtension.signedYear) || this.year;
+        const tShort = resolveTeamShort(p, yr, '');
+        if (tShort) putSal(p.id, p.name, p.pos, tShort, yr, Number(p.pendingExtension.annualSalary));
+      }
+    }
+
+    this.maxContracts.maxSalary = [...salMap.values()]
+      .sort((a, b) => (b.val || 0) - (a.val || 0) || (a.year || 0) - (b.year || 0))
+      .slice(0, 30);
+
+    // 2) 역대 최고 계약 총액: 외국인/빈구단 제거 + 동일 다년계약 잔여연차(예: 2032 5년 71.5억 -> 2034 잔여 4년 57.2억) 중복 완벽 제거!
+    const rawTot = [];
+    for (const item of this.maxContracts.maxTotal || []) {
+      if (!item || !item.playerId || !(item.val >= 10000)) continue;
+      const p = this.getPlayer(item.playerId);
+      if (p && (p.isForeign || p.isAsiaQuarter)) continue;
+      if (!p && /\s/.test(String(item.name || '').trim())) continue;
+      const tShort = resolveTeamShort(p, item.year, item.teamShort);
+      if (!tShort) continue;
+      rawTot.push({
+        playerId: item.playerId,
+        name: p?.name || item.name,
+        pos: p?.pos || item.pos,
+        teamShort: tShort,
+        year: Number(item.year) || this.year,
+        val: Number(item.val),
+        years: Number(item.years) || 0,
+        isNewDeal: Boolean(item.isNewDeal)
+      });
+    }
+
+    // 현재 유효한 다년계약/연장계약 메타데이터도 누락 없이 보강
+    for (const p of allDom) {
+      if (p.contractDeal && Number(p.contractDeal.totalYears) >= 2 && Number(p.contractDeal.totalValue) >= 10000) {
+        const yr = Number(p.contractDeal.signedYear) || this.year;
+        const tShort = resolveTeamShort(p, yr, '');
+        if (tShort) {
+          rawTot.push({
+            playerId: p.id, name: p.name, pos: p.pos, teamShort: tShort,
+            year: yr, val: Number(p.contractDeal.totalValue), years: Number(p.contractDeal.totalYears), isNewDeal: true
+          });
+        }
+      }
+      if (p.pendingExtension && Number(p.pendingExtension.years) >= 2 && Number(p.pendingExtension.annualSalary) >= 10000) {
+        const yr = Number(p.pendingExtension.signedYear) || this.year;
+        const tShort = resolveTeamShort(p, yr, '');
+        if (tShort) {
+          rawTot.push({
+            playerId: p.id, name: p.name, pos: p.pos, teamShort: tShort,
+            year: yr, val: Number(p.pendingExtension.annualSalary) * Number(p.pendingExtension.years), years: Number(p.pendingExtension.years), isNewDeal: true
+          });
+        }
+      }
+    }
+
+    const byPlayer = new Map();
+    for (const item of rawTot) {
+      if (!byPlayer.has(item.playerId)) byPlayer.set(item.playerId, []);
+      byPlayer.get(item.playerId).push(item);
+    }
+
+    const isSameContractEcho = (prev, cur, p) => {
+      if (cur.year === prev.year) return true;
+      const dy = cur.year - prev.year;
+      if (dy <= 0) return false;
+
+      // 실제 신규 체결(isNewDeal)로 기록된 서로 다른 연도의 계약은 금액이 같거나 작더라도 별도 계약으로 100% 보존!
+      if (cur.isNewDeal) return false;
+
+      // 이하: 구버전(isNewDeal 플래그 없는) 세이브에서 시즌 개막 시 중복 적재된 잔여 연차 기록만 정화
+      if (Math.abs(cur.val - prev.val) < 500 && dy <= 6) return true;
+
+      if (cur.val <= prev.val + 500) {
+        // (a) 히스토리 연봉이 동일하면 같은 다년계약의 잔여 연차 기록
+        const salCur = getKboSalaryAt(p, cur.year);
+        const salPrev0 = getKboSalaryAt(p, prev.year);
+        const salPrev1 = getKboSalaryAt(p, prev.year + 1);
+        if (salCur > 0 && dy <= 8 && ((salPrev0 > 0 && Math.abs(salCur - salPrev0) < 500) || (salPrev1 > 0 && Math.abs(salCur - salPrev1) < 500))) {
+          return true;
+        }
+        // (b) 기존 총액의 (k2 / k1) 비례 잔여 금액 패턴 감지 (예: 5년 71.5억 -> 잔여 4년 57.2억)
+        for (let k1 = 2; k1 <= 10; k1++) {
+          for (let k2 = 1; k2 < k1; k2++) {
+            const expected = prev.val * (k2 / k1);
+            if (Math.abs(cur.val - expected) <= Math.max(1500, prev.val * 0.02) && dy <= (k1 - k2) + 2) {
+              return true;
+            }
+          }
+        }
+        // (c) 계약 기간(prev.years) 내 비신규 기록 차단
+        if (prev.years >= 2 && dy <= prev.years) return true;
+        // (d) 구버전 6년 이내 감액 기록: 실제 새 연봉 인상/변동 근거가 없으면 동일 계약 잔여분으로 판정
+        if (dy <= 6) {
+          const salCurNext = getKboSalaryAt(p, cur.year + 1);
+          const hasDistinctNewDealSalary = salPrev1 > 0 && salCurNext > 0 && Math.abs(salCurNext - salPrev1) >= 1000 && Math.abs(salCurNext - salPrev0) >= 1000;
+          if (!hasDistinctNewDealSalary) return true;
+        }
+      }
+      return false;
+    };
+
+    const cleanedTot = [];
+    for (const [pid, items] of byPlayer.entries()) {
+      const p = this.getPlayer(pid);
+      items.sort((a, b) => a.year - b.year || b.val - a.val);
+      const kept = [];
+      for (const cur of items) {
+        const match = kept.find((prev) => isSameContractEcho(prev, cur, p));
+        if (match) {
+          if (cur.year === match.year && cur.val > match.val) {
+            match.val = cur.val;
+            match.years = Math.max(match.years || 0, cur.years || 0);
+            match.isNewDeal = match.isNewDeal || cur.isNewDeal;
+          } else if (cur.isNewDeal && !match.isNewDeal && Math.abs(cur.val - match.val) < 500) {
+            match.isNewDeal = true;
+            match.years = Math.max(match.years || 0, cur.years || 0);
+          }
+          continue;
+        }
+        kept.push(cur);
+      }
+      cleanedTot.push(...kept);
+    }
+
+    this.maxContracts.maxTotal = cleanedTot
+      .sort((a, b) => (b.val || 0) - (a.val || 0) || (a.year || 0) - (b.year || 0))
+      .slice(0, 30);
   }
 
   // #17 최근 3년간 외부 FA 영입 횟수 추적 및 FA 우선순위 산출

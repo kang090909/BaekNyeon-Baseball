@@ -487,9 +487,9 @@ export function renderHistoryView(league, uiState) {
         <div class="card">
           <div class="card-title mb-6">💵 역대 최고 연봉 & 계약 총액 TOP 5</div>
           <div class="fs-11 text-sub mb-6">최고 연봉:</div>
-          ${maxSal.slice(0, 5).map((x, i) => `<div class="row-between fs-12 mb-6 clickable" data-action="open-player" data-id="${x.playerId}"><span>${i + 1}. <b class="link-name">${esc(x.name)}</b> (${esc(x.teamShort)}, ${x.year})</span><span class="text-gold fw-700">${fmtMoney(x.val)}</span></div>`).join('')}
+          ${maxSal.slice(0, 5).map((x, i) => `<div class="row-between fs-12 mb-6 clickable" data-action="open-player" data-id="${x.playerId}"><span>${i + 1}. <b class="link-name">${esc(x.name)}</b> (${esc(x.teamShort)}, ${x.year})</span><span class="text-gold fw-700">${fmtMoney(x.val)}</span></div>`).join('') || '<div class="fs-12 text-dim mb-6">아직 기록이 없습니다.</div>'}
           <div class="fs-11 text-sub mt-10 mb-6">최고 계약 총액:</div>
-          ${maxTot.slice(0, 5).map((x, i) => `<div class="row-between fs-12 mb-6 clickable" data-action="open-player" data-id="${x.playerId}"><span>${i + 1}. <b class="link-name">${esc(x.name)}</b> (${esc(x.teamShort)}, ${x.year})</span><span class="text-green fw-700">${fmtMoney(x.val)}</span></div>`).join('')}
+          ${maxTot.slice(0, 5).map((x, i) => `<div class="row-between fs-12 mb-6 clickable" data-action="open-player" data-id="${x.playerId}"><span>${i + 1}. <b class="link-name">${esc(x.name)}</b> (${esc(x.teamShort)}, ${x.year})</span><span class="text-green fw-700">${fmtMoney(x.val)}</span></div>`).join('') || '<div class="fs-12 text-dim">아직 다년 계약 기록이 없습니다.</div>'}
         </div>
       `;
     }
