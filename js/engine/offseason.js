@@ -203,6 +203,15 @@ export function evaluateBatterAwardPositions(p, seasonGames = 144, seasonRow = n
   };
 }
 
+// KBO 공식 신인왕 자격 판정 (국내 비창단 신인 + 직전 시즌까지 1군 누적 투수 30이닝(90아웃) 이하 / 타자 60타석 이하)
+export function isRoyEligiblePlayer(p, priorCareer = null) {
+  if (!p || p.isForeign || p.isAsiaQuarter || p.isInauguralMember) return false;
+  const c = priorCareer || p.career || {};
+  return isPitcher(p.pos)
+    ? ((c.outs || 0) <= 90)
+    : ((c.pa || 0) <= 60);
+}
+
 export function buildAwardNominees(league) {
   const active = league.players.filter((p) => p.teamId);
   const standings = league.getStandings();
@@ -243,12 +252,7 @@ export function buildAwardNominees(league) {
     .map((p) => toCard(p, `WAR ${(p.stats.war || 0).toFixed(2)}`));
 
   // ROY top 5 (KBO 공식 규정: 국내 비창단 신인 + 직전 시즌까지 1군 누적 투수 30이닝(90아웃) 이하 / 타자 60타석 이하!)
-  const isRoyEligible = (p) => {
-    if (!p || p.isForeign || p.isAsiaQuarter || p.isInauguralMember) return false;
-    return isPitcher(p.pos)
-      ? ((p.career?.outs || 0) <= 90)
-      : ((p.career?.pa || 0) <= 60);
-  };
+  const isRoyEligible = (p) => isRoyEligiblePlayer(p);
   const royPool = active.filter((p) => isRoyEligible(p) && (p.stats.pa >= 40 || p.stats.outs >= 30));
   const royFallback = royPool.length ? royPool : active.filter((p) => isRoyEligible(p) && (p.stats.pa > 0 || p.stats.outs > 0));
   const royCands = royFallback
@@ -256,31 +260,89 @@ export function buildAwardNominees(league) {
     .slice(0, 5)
     .map((p) => toCard(p, `WAR ${(p.stats.war || 0).toFixed(2)}`));
 
-  // Comeback Player of the Year (올해의 재기상): 최근 5년 KBO 성적 대비 큰 반등 + 최근 5년 중 3시즌 이상 KBO 출장 필수 (해외리그·첫해 외국인·신인 제외!)
+  // 올해의 기량발전상 (MIP) & 올해의 재기상 (Comeback): 리그 6년차(5시즌 경과)부터 동시 신설 · 외국인/아시아쿼터/신인왕 자격자 완전 제외!
   const allowComeback = (league.year - league.startYear) >= 5;
-  const comebackCands = allowComeback
+  const allowMip = allowComeback;
+  const hasRecentOverseas = (p, yr) => (p.history || []).some((h) => h && h.isOverseas && Number(h.year) >= yr - 5 && Number(h.year) < yr);
+
+  // 올해의 기량발전상: 전에 한 번도 이 정도 성적을 내지 못한 국내 비신인 선수가 생애 첫 커리어 하이로 크게 도약 (오버롤 성장 무관!)
+  const mipRawList = allowMip
     ? active
       .filter((p) => {
-        if ((p.stats.war || 0) < 1.8) return false;
-        const recentKbo = (p.history || []).filter((h) => !h.isOverseas && h.year >= league.year - 5 && h.year < league.year);
-        if (recentKbo.length < 3) return false; // 최근 5년 중 3년 이상 KBO 출장 기록 필수 (3년 이상 미출장 제외!)
-        const playedRecent = recentKbo.filter((h) => isPitcher(p.pos) ? (h.pg || 0) >= 8 : (h.g || 0) >= 25);
-        if (playedRecent.length < 3) return false;
-        return true;
+        if (p.isForeign || p.isAsiaQuarter || isRoyEligible(p)) return false;
+        if (hasRecentOverseas(p, league.year)) return false;
+        const playedEnough = isPitcher(p.pos)
+          ? ((p.stats.outs || 0) >= 90 || (p.stats.pg || 0) >= 25)
+          : ((p.stats.pa || 0) >= 180 || (p.stats.g || 0) >= 60);
+        if (!playedEnough) return false;
+        const priorKbo = (p.history || []).filter((h) => h && !h.isOverseas && Number(h.year) < league.year);
+        return priorKbo.length >= 1;
       })
       .map((p) => {
-        const recentKbo = (p.history || []).filter((h) => !h.isOverseas && h.year >= league.year - 5 && h.year < league.year);
-        const avg5War = recentKbo.reduce((s, h) => s + (h.war || 0), 0) / recentKbo.length;
-        const prevWar = recentKbo[recentKbo.length - 1]?.war || 0;
-        const baseline = Math.min(avg5War, avg5War * 0.65 + prevWar * 0.35);
-        const jump = (p.stats.war || 0) - baseline;
-        return { p, jump, avg5War, score: jump * domPref(p) };
+        const priorKbo = (p.history || [])
+          .filter((h) => h && !h.isOverseas && Number(h.year) < league.year)
+          .sort((a, b) => Number(a.year) - Number(b.year));
+        const prevPeakWar = priorKbo.reduce((mx, h) => Math.max(mx, Number(h.war || 0)), 0);
+        const prevAvgWar = priorKbo.reduce((s, h) => s + Number(h.war || 0), 0) / priorKbo.length;
+        const curWar = Number(p.stats.war || 0);
+        const peakBreakout = curWar - prevPeakWar;
+        const avgBreakout = curWar - prevAvgWar;
+        // 이미 과거에 고점을 찍어본 슈퍼스타보다, 종전 최고 성적이 낮았다가 생애 첫 폭발을 터뜨린 선수를 최우선 평가 (OVR 미반영)
+        const highPeakPenalty = Math.max(0, prevPeakWar - 2.2) * 0.55;
+        const score = peakBreakout * 1.2 + avgBreakout * 0.5 - highPeakPenalty;
+        return { p, curWar, prevPeakWar, peakBreakout, score };
       })
-      .filter((x) => x.jump >= 1.4)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 5)
-      .map(({ p, jump }) => toCard(p, `최근5년비 WAR +${jump.toFixed(1)}`))
     : [];
+  const mipStrict = mipRawList.filter((x) => x.curWar >= 1.8 && x.peakBreakout >= 1.2 && x.prevPeakWar <= 3.2);
+  const mipFallback1 = mipStrict.length >= 3 ? mipStrict : mipRawList.filter((x) => x.curWar >= 1.2 && x.peakBreakout >= 0.7);
+  const mipFinalPool = mipFallback1.length ? mipFallback1 : mipRawList.filter((x) => x.peakBreakout > 0);
+  const mipCands = mipFinalPool
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5)
+    .map(({ p, curWar, prevPeakWar, peakBreakout }) =>
+      toCard(p, `종전 커하 ${prevPeakWar.toFixed(1)} → WAR ${curWar.toFixed(1)} (+${peakBreakout.toFixed(1)})`)
+    );
+
+  // 올해의 재기상: 예전에 잘했으나 최근 부진·부상·결장(해외리그 이적 제외)을 겪은 뒤 다시 예전 커하 수준으로 복귀한 국내 비신인 선수!
+  const comebackRawList = allowComeback
+    ? active
+      .filter((p) => {
+        if (p.isForeign || p.isAsiaQuarter || isRoyEligible(p)) return false;
+        if (hasRecentOverseas(p, league.year)) return false;
+        if ((p.stats.war || 0) < 1.8) return false;
+        const priorKbo = (p.history || []).filter((h) => h && !h.isOverseas && Number(h.year) < league.year);
+        if (priorKbo.length < 2) return false;
+        // 최소 2년 전 이전에 예전 전성기(좋은 시즌) 기록이 있어야 함
+        const earlierGood = priorKbo.filter((h) => Number(h.year) <= league.year - 2);
+        return earlierGood.length >= 1;
+      })
+      .map((p) => {
+        const priorKbo = (p.history || [])
+          .filter((h) => h && !h.isOverseas && Number(h.year) < league.year)
+          .sort((a, b) => Number(a.year) - Number(b.year));
+        const earlierRows = priorKbo.filter((h) => Number(h.year) <= league.year - 2);
+        const pastPeakWar = earlierRows.reduce((mx, h) => Math.max(mx, Number(h.war || 0)), 0);
+        const lastYrRow = priorKbo.find((h) => Number(h.year) === league.year - 1) || null;
+        const lastYrWar = lastYrRow ? Number(lastYrRow.war || 0) : 0; // 직전 시즌 부상/결장으로 미출장 시 0으로 반영
+        const lastYrMissed = !lastYrRow || (isPitcher(p.pos) ? (Number(lastYrRow.pg || 0) < 15 && Number(lastYrRow.outs || 0) < 90) : (Number(lastYrRow.g || 0) < 55));
+        const curWar = Number(p.stats.war || 0);
+        const slumpDepth = pastPeakWar - lastYrWar;
+        const rebound = curWar - lastYrWar;
+        const returnRatio = pastPeakWar > 0 ? (curWar / pastPeakWar) : 0;
+        const score = rebound * 0.72 + Math.min(curWar, pastPeakWar) * 0.45 + Math.min(slumpDepth, 4.5) * 0.35 + (lastYrMissed ? 0.45 : 0);
+        return { p, curWar, pastPeakWar, lastYrWar, slumpDepth, rebound, returnRatio, lastYrMissed, score };
+      })
+    : [];
+  const comebackStrict = comebackRawList.filter((x) => x.pastPeakWar >= 2.0 && (x.slumpDepth >= 1.3 || x.lastYrMissed) && x.rebound >= 1.4 && x.returnRatio >= 0.68);
+  const comebackPool = comebackStrict.length >= 2
+    ? comebackStrict
+    : comebackRawList.filter((x) => x.pastPeakWar >= 1.5 && x.slumpDepth >= 1.0 && x.rebound >= 1.1);
+  const comebackCands = comebackPool
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5)
+    .map(({ p, pastPeakWar, rebound }) =>
+      toCard(p, `전년비 WAR +${rebound.toFixed(1)} (커하 ${pastPeakWar.toFixed(1)} 회복)`)
+    );
 
   // Manager of the Year (올해의 감독상)
   const mgrCands = standings.slice(0, 5).map((st) => {
@@ -517,14 +579,15 @@ export function buildAwardNominees(league) {
 
   return {
     awardStyle,
+    allowMip,
     allowComeback,
     nominees: {
-      mvp: mvpCands, roy: royCands, comeback: comebackCands, manager: mgrCands,
+      mvp: mvpCands, roy: royCands, mip: mipCands, comeback: comebackCands, manager: mgrCands,
       loveGG: loveCands, fairPlay: fairCands, choiDongWon: choiCands,
       jangHyoJo: jangCands, reliever: relieverCands, platinum: platCands
     },
     autoDefaults: {
-      mvp: mvpCands[0] || null, roy: royCands[0] || null, comeback: comebackCands[0] || null,
+      mvp: mvpCands[0] || null, roy: royCands[0] || null, mip: mipCands[0] || null, comeback: comebackCands[0] || null,
       manager: mgrCands[0] || null, loveGG: loveCands[0] || null, fairPlay: fairCands[0] || null,
       choiDongWon: awardStyle === 'MLB' ? (choiCands[0] || null) : null,
       jangHyoJo: awardStyle === 'MLB' ? (jangCands[0] || null) : null,
@@ -532,10 +595,10 @@ export function buildAwardNominees(league) {
       platinum: awardStyle === 'MLB' ? (platCands[0] || null) : null
     },
     selected: isManual ? {
-      mvp: null, roy: null, comeback: null, manager: null, loveGG: null, fairPlay: null,
+      mvp: null, roy: null, mip: null, comeback: null, manager: null, loveGG: null, fairPlay: null,
       choiDongWon: null, jangHyoJo: null, reliever: null, platinum: null
     } : {
-      mvp: mvpCands[0] || null, roy: royCands[0] || null, comeback: comebackCands[0] || null,
+      mvp: mvpCands[0] || null, roy: royCands[0] || null, mip: mipCands[0] || null, comeback: comebackCands[0] || null,
       manager: mgrCands[0] || null, loveGG: loveCands[0] || null, fairPlay: fairCands[0] || null,
       choiDongWon: awardStyle === 'MLB' ? (choiCands[0] || null) : null,
       jangHyoJo: awardStyle === 'MLB' ? (jangCands[0] || null) : null,
@@ -565,6 +628,7 @@ export function commitAwardsToPlayers(league, awardsObj) {
   const sel = awardsObj.selected;
   addAward(sel.mvp, '정규시즌 MVP');
   addAward(sel.roy, '신인왕');
+  addAward(sel.mip, '올해의 기량발전상');
   addAward(sel.comeback, '올해의 재기상');
   addAward(sel.loveGG, '사랑의 골든글러브');
   addAward(sel.fairPlay, '페어플레이상');
@@ -896,6 +960,129 @@ export function auditAndBackfillHistoricalUtilityAwards(league) {
     league.addNews(`[역대 시상 정비] ${[bfTxt, repTxt].filter(Boolean).join(' · ')}`, 'accent');
   }
   return report;
+}
+
+// 기존 세이브의 과거 시즌 올해의 기량발전상(MIP) 자동 소급 선정 (올해의 재기상과 동일한 6년차부터 · 외국인/아쿼/신인왕 자격 제외 · 순수 성적 돌파!)
+export function backfillHistoricalMipAwards(league) {
+  if (!league) return [];
+  const startYr = Number(league.startYear || 2026);
+  const allPlayerMap = new Map();
+  for (const pool of [
+    league.players || [],
+    league.careerArchive || [],
+    league.retiredPlayers || [],
+    league.overseasKoreans || [],
+    league.overseasForeigners || [],
+    league.hof || []
+  ]) {
+    for (const p of pool) {
+      if (p?.id && !allPlayerMap.has(p.id)) allPlayerMap.set(p.id, p);
+    }
+  }
+  const allPlayers = [...allPlayerMap.values()];
+
+  // v87 -> v88 마이그레이션: 6년차 미만 시즌이나 구명칭('기량발전상')/외국인 기록이 있으면 깔끔하게 정리 후 재선정
+  if ((league.mipAwardVersion || 0) < 2) {
+    for (const p of allPlayers) {
+      if (!Array.isArray(p.awards)) continue;
+      p.awards = p.awards.filter((a) => !/^\d{4}\s+(올해의\s+)?기량발전상$/.test(String(a)));
+    }
+    for (const hist of league.leagueHistory || []) {
+      if (hist && hist.mip) hist.mip = null;
+    }
+    league.mipAwardVersion = 2;
+  }
+
+  const backfilled = [];
+
+  for (const hist of league.leagueHistory || []) {
+    const yr = Number(hist?.year || 0);
+    if (!yr || (yr - startYr) < 5) {
+      if (hist) hist.mip = null;
+      continue; // 올해의 재기상과 동일하게 6년차(5시즌 경과)부터 신설!
+    }
+    if (hist.mip) continue;
+
+    const cands = [];
+    for (const p of allPlayers) {
+      if (!p || p.isForeign || p.isAsiaQuarter || !Array.isArray(p.history) || p.history.length < 2) continue;
+      if (hist.roy?.id && hist.roy.id === p.id) continue;
+      if (p.history.some((h) => h && h.isOverseas && Number(h.year) >= yr - 5 && Number(h.year) < yr)) continue;
+      const kboHist = p.history
+        .filter((h) => h && !h.isOverseas)
+        .sort((a, b) => Number(a.year || 0) - Number(b.year || 0));
+      const curRow = kboHist.find((h) => Number(h.year) === yr);
+      if (!curRow) continue;
+      const priorKbo = kboHist.filter((h) => Number(h.year) < yr);
+      if (priorKbo.length < 1) continue;
+
+      // 해당 시즌 시점 기준 신인왕 후보 자격자 완전 제외!
+      const priorOuts = priorKbo.reduce((s, h) => s + Number(h.outs || 0), 0);
+      const priorPa = priorKbo.reduce((s, h) => s + Number(h.pa || 0), 0);
+      if (isRoyEligiblePlayer(p, { outs: priorOuts, pa: priorPa })) continue;
+
+      const playedEnough = isPitcher(p.pos)
+        ? (Number(curRow.outs || 0) >= 90 || Number(curRow.pg || 0) >= 25)
+        : (Number(curRow.pa || 0) >= 180 || Number(curRow.g || 0) >= 60);
+      if (!playedEnough) continue;
+
+      const prevPeakWar = priorKbo.reduce((mx, h) => Math.max(mx, Number(h.war || 0)), 0);
+      const prevAvgWar = priorKbo.reduce((s, h) => s + Number(h.war || 0), 0) / priorKbo.length;
+      const curWar = Number(curRow.war || 0);
+      const peakBreakout = curWar - prevPeakWar;
+      const avgBreakout = curWar - prevAvgWar;
+      const highPeakPenalty = Math.max(0, prevPeakWar - 2.2) * 0.55;
+      const score = peakBreakout * 1.2 + avgBreakout * 0.5 - highPeakPenalty;
+      cands.push({ p, curRow, curWar, prevPeakWar, peakBreakout, score });
+    }
+
+    const strict = cands.filter((x) => x.curWar >= 1.8 && x.peakBreakout >= 1.2 && x.prevPeakWar <= 3.2);
+    const pool = strict.length
+      ? strict
+      : (cands.filter((x) => x.curWar >= 1.2 && x.peakBreakout >= 0.7).length
+        ? cands.filter((x) => x.curWar >= 1.2 && x.peakBreakout >= 0.7)
+        : cands.filter((x) => x.peakBreakout > 0));
+    if (pool.length === 0) continue;
+
+    pool.sort((a, b) => b.score - a.score);
+    const win = pool[0];
+    const card = {
+      id: win.p.id,
+      name: win.p.name,
+      teamId: win.curRow.teamId || win.p.primaryTeamId || win.p.teamId || null,
+      pos: win.p.pos,
+      war: Number(win.curWar || 0),
+      metric: `종전 커하 ${win.prevPeakWar.toFixed(1)} → WAR ${win.curWar.toFixed(1)} (+${win.peakBreakout.toFixed(1)})`
+    };
+    hist.mip = card;
+    win.p.awards = win.p.awards || [];
+    const badge = `${yr} 올해의 기량발전상`;
+    if (!win.p.awards.includes(badge)) win.p.awards.push(badge);
+    backfilled.push({ year: yr, name: win.p.name, metric: card.metric });
+  }
+
+  // 진행 중 오프시즌 시상식(AWARDS 단계, 미확정)에 머물러 있는 세이브도 최신 재기상·기량발전상 자격으로 동기화
+  if (league.offseason?.awards && !league.offseason.awards.committed) {
+    const freshAw = buildAwardNominees(league);
+    league.offseason.awards.allowMip = freshAw.allowMip;
+    league.offseason.awards.allowComeback = freshAw.allowComeback;
+    league.offseason.awards.nominees = league.offseason.awards.nominees || {};
+    league.offseason.awards.nominees.mip = freshAw.nominees.mip;
+    league.offseason.awards.nominees.comeback = freshAw.nominees.comeback;
+    league.offseason.awards.autoDefaults = league.offseason.awards.autoDefaults || {};
+    league.offseason.awards.autoDefaults.mip = freshAw.autoDefaults.mip;
+    league.offseason.awards.autoDefaults.comeback = freshAw.autoDefaults.comeback;
+    league.offseason.awards.selected = league.offseason.awards.selected || {};
+    if (!league.settings?.manualAwards) {
+      league.offseason.awards.selected.mip = freshAw.selected.mip;
+      league.offseason.awards.selected.comeback = freshAw.selected.comeback;
+    } else {
+      if (!freshAw.allowMip) league.offseason.awards.selected.mip = null;
+      else if (league.offseason.awards.selected.mip === undefined) league.offseason.awards.selected.mip = null;
+    }
+  }
+
+  return backfilled;
 }
 
 // --- 2. ARCHIVE SEASON, RETIREMENTS, HOF, RETIRED NUMBERS & TOP 100 ---

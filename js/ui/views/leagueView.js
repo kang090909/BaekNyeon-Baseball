@@ -309,6 +309,7 @@ export function renderLeagueView(league, uiState) {
         </div>
         ${renderMajorRow('정규시즌 MVP', snap.mvp, false, true)}
         ${renderMajorRow('신인왕', snap.roy)}
+        ${snap.mip ? renderMajorRow('올해의 기량발전상', snap.mip) : ''}
         ${snap.comeback ? renderMajorRow('올해의 재기상', snap.comeback) : ''}
         ${renderMajorRow('올해의 감독상', snap.managerAward, true)}
         ${renderMajorRow('사랑의 골든글러브', snap.loveGG)}

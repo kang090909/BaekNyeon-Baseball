@@ -47,6 +47,8 @@ import {
   buildAwardNominees,
   commitAwardsToPlayers,
   auditAndBackfillHistoricalUtilityAwards,
+  backfillHistoricalMipAwards,
+  isRoyEligiblePlayer,
   evaluateBatterAwardPositions,
   formatPositionAwardMetric,
   archiveSeasonAndRetirements,
@@ -257,6 +259,8 @@ export class League {
     if ((this.awardUtilityMigrationVersion || 0) < 3) {
       auditAndBackfillHistoricalUtilityAwards(this);
     }
+    // 기존 세이브의 과거 시즌 기량발전상(MIP) 자동 소급 선정 (신인왕 자격자 제외)
+    backfillHistoricalMipAwards(this);
 
     // 기존 세이브의 승계주자실점률(irs > ir / >100%) 및 중복 연도 히스토리·최고연봉/총액 버그 자동 정화!
     const sanitizePitchBucket = (st) => {
@@ -2282,6 +2286,7 @@ export class League {
       regularFirstId: standings[0].id,
       mvp: aw.selected.mvp,
       roy: aw.selected.roy,
+      mip: aw.selected.mip || null,
       comeback: aw.selected.comeback,
       managerAward: aw.selected.manager,
       loveGG: aw.selected.loveGG || null,
@@ -2612,6 +2617,7 @@ export class League {
         awardStyle: liveAw.awardStyle || this.awardStyle || 'KBO',
         mvp: sel.mvp || null,
         roy: sel.roy || null,
+        mip: sel.mip || null,
         comeback: sel.comeback || null,
         managerAward: sel.manager || null,
         loveGG: sel.loveGG || null,
@@ -2651,6 +2657,7 @@ export class League {
       return null;
     };
 
+    const mip = hist.mip !== undefined ? hist.mip : (findAwardWinnerFromArchive('올해의 기량발전상') || findAwardWinnerFromArchive('기량발전상'));
     const loveGG = hist.loveGG !== undefined ? hist.loveGG : findAwardWinnerFromArchive('사랑의 골든글러브');
     const fairPlay = hist.fairPlay !== undefined ? hist.fairPlay : findAwardWinnerFromArchive('페어플레이상');
     const choiDongWon = hist.choiDongWon !== undefined ? hist.choiDongWon : findAwardWinnerFromArchive('최동원상');
@@ -2668,6 +2675,7 @@ export class League {
       awardStyle: inferredStyle,
       mvp: hist.mvp || null,
       roy: hist.roy || null,
+      mip,
       comeback: hist.comeback || null,
       managerAward: hist.managerAward || null,
       loveGG,
@@ -2687,6 +2695,7 @@ export class League {
     const aw = this.offseason?.awards;
     if (!aw) return [];
     const base = ['mvp', 'roy'];
+    if (aw.allowMip) base.push('mip');
     if (aw.allowComeback) base.push('comeback');
     base.push('manager', 'loveGG', 'fairPlay');
     if (aw.awardStyle === 'MLB') base.push('choiDongWon', 'jangHyoJo', 'reliever', 'platinum');
@@ -2719,7 +2728,26 @@ export class League {
     let metric = isPitcher(p.pos)
       ? `ERA ${calcPitchingMetrics(p.stats, p).era.toFixed(2)} · WAR ${(p.stats.war || 0).toFixed(1)}`
       : `OPS ${calcBattingMetrics(p.stats, p).ops.toFixed(3)} · WAR ${(p.stats.war || 0).toFixed(1)}`;
-    if (targetType === 'major' && targetKey === 'platinum') {
+    if (targetType === 'major' && (targetKey === 'mip' || targetKey === 'comeback')) {
+      const awardTitle = targetKey === 'mip' ? '올해의 기량발전상' : '올해의 재기상';
+      if (p.isForeign || p.isAsiaQuarter || isRoyEligiblePlayer(p)) {
+        return { ok: false, msg: `외국인·아시아쿼터·신인왕 후보 자격자는 ${awardTitle} 후보가 될 수 없습니다.` };
+      }
+      const priorKbo = (p.history || []).filter((h) => h && !h.isOverseas && Number(h.year) < this.year).sort((a, b) => Number(a.year) - Number(b.year));
+      if (targetKey === 'mip' && priorKbo.length > 0) {
+        const prevPeakWar = priorKbo.reduce((mx, h) => Math.max(mx, Number(h.war || 0)), 0);
+        const curWar = Number(p.stats.war || 0);
+        const diff = curWar - prevPeakWar;
+        metric = `종전 커하 ${prevPeakWar.toFixed(1)} → WAR ${curWar.toFixed(1)} (${diff >= 0 ? '+' : ''}${diff.toFixed(1)})`;
+      } else if (targetKey === 'comeback' && priorKbo.length > 0) {
+        const lastYrRow = priorKbo.find((h) => Number(h.year) === this.year - 1) || null;
+        const lastYrWar = lastYrRow ? Number(lastYrRow.war || 0) : 0;
+        const earlierRows = priorKbo.filter((h) => Number(h.year) <= this.year - 2);
+        const pastPeakWar = earlierRows.reduce((mx, h) => Math.max(mx, Number(h.war || 0)), 0);
+        const reb = Number(p.stats.war || 0) - lastYrWar;
+        metric = `전년비 WAR ${reb >= 0 ? '+' : ''}${reb.toFixed(1)}${pastPeakWar > 0 ? ` (커하 ${pastPeakWar.toFixed(1)} 회복)` : ''}`;
+      }
+    } else if (targetType === 'major' && targetKey === 'platinum') {
       metric = formatPositionAwardMetric(p, p.stats, 'DEF', 'KBO');
     } else if (targetType === 'major' && targetKey === 'jangHyoJo' && !isPitcher(p.pos)) {
       metric = formatPositionAwardMetric(p, p.stats, 'SS', 'MLB');
@@ -4339,6 +4367,7 @@ export class League {
     for (const h of this.leagueHistory || []) {
       add(h?.mvp?.id);
       add(h?.roy?.id);
+      add(h?.mip?.id);
       add(h?.comeback?.id);
       add(h?.loveGG?.id);
       add(h?.fairPlay?.id);

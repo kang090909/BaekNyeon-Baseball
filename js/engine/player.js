@@ -1685,6 +1685,7 @@ function calcAwardsAndMilestonesScore(player) {
   s += awards.filter((a) => a.includes('포스트시즌 MVP')).length * 6;
   s += awards.filter((a) => a.includes('최동원') || a.includes('장효조')).length * 11;
   s += awards.filter((a) => a.includes('신인왕')).length * 6;
+  s += awards.filter((a) => a.includes('기량발전상') || a.includes('올해의 재기상')).length * 3;
   s += awards.filter((a) => a.includes('올스타전 MVP')).length * 3;
   s += awards.filter((a) => a.includes('골든글러브') || a.includes('골드글러브') || a.includes('실버슬러거') || a.includes('플래티넘')).length * 4.5;
   s += awards.filter((a) => /(타격왕|홈런왕|타점왕|안타왕|도루왕|다승왕|평균자책점왕|탈삼진왕|세이브왕|홀드왕)/.test(a)).length * 3.5;

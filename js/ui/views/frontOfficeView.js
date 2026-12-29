@@ -422,6 +422,7 @@ export function renderOffseasonHub(league, uiState, simRuntime) {
         ` : ''}
         ${renderAwardRow('mvp', '정규시즌 MVP')}
         ${renderAwardRow('roy', '신인왕')}
+        ${aw.allowMip ? renderAwardRow('mip', '올해의 기량발전상') : ''}
         ${aw.allowComeback ? renderAwardRow('comeback', '올해의 재기상') : ''}
         ${renderAwardRow('manager', '올해의 감독상')}
         ${renderAwardRow('loveGG', '사랑의 골든글러브')}

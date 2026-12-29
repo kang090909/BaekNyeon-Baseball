@@ -1,7 +1,7 @@
 import { LEAGUE_TEAMS, OFFSEASON_PHASES, SEASON_GAME_OPTIONS, SIM_STYLES } from '../data/constants.js';
 import { League } from '../engine/league.js';
 import { calcOVR, isPitcher, calcBattingMetrics, calcPitchingMetrics } from '../engine/player.js';
-import { evaluateBatterAwardPositions, isQualifiedForAnyFixedPos } from '../engine/offseason.js';
+import { evaluateBatterAwardPositions, isQualifiedForAnyFixedPos, isRoyEligiblePlayer } from '../engine/offseason.js';
 import { createBingoPuzzle, submitBingoGuess } from '../engine/bingo.js';
 import { esc, fmtMoney, fmtAvg, fmtEra, fmtWar, renderTeamBadge, renderTeamLogo, renderPosPill, renderPotential, renderAttrBar, renderPosBreakdownHtml } from './helpers.js';
 import { renderPlayerPortrait, renderMysteryPortrait } from './portrait.js';
@@ -12,7 +12,7 @@ import { renderLeagueView } from './views/leagueView.js';
 import { renderHistoryView, renderBingoSearchResultsHtml } from './views/historyView.js';
 import { renderPlayerModal } from './views/playerModal.js';
 
-const CACHE_VERSION = 'baeknyeon-baseball-v86';
+const CACHE_VERSION = 'baeknyeon-baseball-v88';
 
 const uiState = {
   tab: 'match',
@@ -145,7 +145,7 @@ if ('serviceWorker' in navigator) {
     window.location.reload();
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js?v=86').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=88').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   });
@@ -1591,7 +1591,10 @@ function renderAwardRosterPickerModal(league, picker) {
       .filter(matchesPos)
       .filter((p) => {
         if (picker.targetKey === 'roy') {
-          return !p.isForeign && !p.isAsiaQuarter && !p.isInauguralMember && p.serviceYears <= 1;
+          return isRoyEligiblePlayer(p);
+        }
+        if (picker.targetKey === 'mip' || picker.targetKey === 'comeback') {
+          return !p.isForeign && !p.isAsiaQuarter && !isRoyEligiblePlayer(p);
         }
         return true;
       })
