@@ -12,7 +12,7 @@ import { renderLeagueView } from './views/leagueView.js';
 import { renderHistoryView, renderBingoSearchResultsHtml } from './views/historyView.js';
 import { renderPlayerModal } from './views/playerModal.js';
 
-const CACHE_VERSION = 'baeknyeon-baseball-v84';
+const CACHE_VERSION = 'baeknyeon-baseball-v86';
 
 const uiState = {
   tab: 'match',
@@ -145,7 +145,7 @@ if ('serviceWorker' in navigator) {
     window.location.reload();
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js?v=84').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=86').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   });
@@ -3624,39 +3624,150 @@ if (elMain && elMain.addEventListener) {
   }, { passive: true });
 }
 
-// #12 선수 연도별 커리어 표 모바일 대각선 동시 스크롤 방지 (가로면 가로만, 세로면 세로만 축 고정!)
+// #12 선수 연도별 커리어 표 모바일·트랙패드 대각선 동시 스크롤 완전 차단 (가로면 가로만, 세로면 세로만 축 고정!)
 {
   let axisEl = null;
-  let axisStartX = 0;
-  let axisStartY = 0;
-  let axisStartLeft = 0;
-  let axisStartTop = 0;
+  let modalBody = null;
+  let startX = 0;
+  let startY = 0;
+  let lastX = 0;
+  let lastY = 0;
+  let lastTime = 0;
+  let velX = 0;
+  let velY = 0;
   let axisLock = null; // 'x' | 'y' | null
+  let inertiaRaf = 0;
+
+  const stopInertia = () => {
+    if (inertiaRaf) {
+      cancelAnimationFrame(inertiaRaf);
+      inertiaRaf = 0;
+    }
+  };
+
+  const applyVerticalDelta = (el, body, deltaY) => {
+    if (!el || !deltaY) return false;
+    const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (maxTop > 1) {
+      const before = el.scrollTop;
+      const next = Math.max(0, Math.min(maxTop, before + deltaY));
+      el.scrollTop = next;
+      const used = next - before;
+      const remain = deltaY - used;
+      if (Math.abs(remain) > 0.2 && body) {
+        body.scrollTop += remain;
+      }
+      return true;
+    }
+    if (body) {
+      body.scrollTop += deltaY;
+      return true;
+    }
+    return false;
+  };
+
   document.addEventListener('touchstart', (e) => {
+    stopInertia();
     const target = e.target?.closest?.('.career-table-scroll');
-    if (!target || e.touches.length !== 1) { axisEl = null; axisLock = null; return; }
+    if (!target || e.touches.length !== 1) { axisEl = null; modalBody = null; axisLock = null; return; }
     axisEl = target;
-    axisStartX = e.touches[0].clientX;
-    axisStartY = e.touches[0].clientY;
-    axisStartLeft = target.scrollLeft;
-    axisStartTop = target.scrollTop;
+    modalBody = target.closest('.modal-body');
+    startX = lastX = e.touches[0].clientX;
+    startY = lastY = e.touches[0].clientY;
+    lastTime = performance.now();
+    velX = 0;
+    velY = 0;
     axisLock = null;
   }, { passive: true });
+
   document.addEventListener('touchmove', (e) => {
     if (!axisEl || e.touches.length !== 1) return;
-    const dx = e.touches[0].clientX - axisStartX;
-    const dy = e.touches[0].clientY - axisStartY;
+    const curX = e.touches[0].clientX;
+    const curY = e.touches[0].clientY;
+    const dxTotal = curX - startX;
+    const dyTotal = curY - startY;
+    const stepX = curX - lastX;
+    const stepY = curY - lastY;
+    const now = performance.now();
+    const dt = Math.max(4, now - lastTime);
+
     if (!axisLock) {
-      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
-      axisLock = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
+      if (Math.abs(dxTotal) < 5 && Math.abs(dyTotal) < 5) {
+        lastX = curX;
+        lastY = curY;
+        lastTime = now;
+        return;
+      }
+      axisLock = Math.abs(dxTotal) >= Math.abs(dyTotal) ? 'x' : 'y';
     }
+
+    // 축 확정 시 네이티브 2D 대각선 스크롤 차단 (5px 미만 미세 흔들림 탭은 클릭 정상 유지!)
+    if (e.cancelable) e.preventDefault();
+
     if (axisLock === 'x') {
-      axisEl.scrollTop = axisStartTop;
+      const maxLeft = Math.max(0, axisEl.scrollWidth - axisEl.clientWidth);
+      axisEl.scrollLeft = Math.max(0, Math.min(maxLeft, axisEl.scrollLeft - stepX));
+      velX = (-stepX / dt) * 16;
+      velY = 0;
     } else if (axisLock === 'y') {
-      axisEl.scrollLeft = axisStartLeft;
+      applyVerticalDelta(axisEl, modalBody, -stepY);
+      velY = (-stepY / dt) * 16;
+      velX = 0;
     }
-  }, { passive: true });
-  document.addEventListener('touchend', () => { axisEl = null; axisLock = null; }, { passive: true });
+
+    lastX = curX;
+    lastY = curY;
+    lastTime = now;
+  }, { passive: false });
+
+  const endTouch = () => {
+    const el = axisEl;
+    const body = modalBody;
+    const lock = axisLock;
+    let vx = velX;
+    let vy = velY;
+    axisEl = null;
+    modalBody = null;
+    axisLock = null;
+    if (!el || !lock) return;
+    if (lock === 'x' && Math.abs(vx) > 0.6) {
+      const step = () => {
+        vx *= 0.92;
+        if (Math.abs(vx) < 0.35 || !el.isConnected) { inertiaRaf = 0; return; }
+        const maxLeft = Math.max(0, el.scrollWidth - el.clientWidth);
+        const next = Math.max(0, Math.min(maxLeft, el.scrollLeft + vx));
+        if (Math.abs(next - el.scrollLeft) < 0.1) { inertiaRaf = 0; return; }
+        el.scrollLeft = next;
+        inertiaRaf = requestAnimationFrame(step);
+      };
+      inertiaRaf = requestAnimationFrame(step);
+    } else if (lock === 'y' && Math.abs(vy) > 0.6) {
+      const step = () => {
+        vy *= 0.92;
+        if (Math.abs(vy) < 0.35 || !el.isConnected) { inertiaRaf = 0; return; }
+        applyVerticalDelta(el, body, vy);
+        inertiaRaf = requestAnimationFrame(step);
+      };
+      inertiaRaf = requestAnimationFrame(step);
+    }
+  };
+  document.addEventListener('touchend', endTouch, { passive: true });
+  document.addEventListener('touchcancel', endTouch, { passive: true });
+
+  // 데스크톱 트랙패드 대각선 휠 스크롤도 가로/세로 축 분리
+  document.addEventListener('wheel', (e) => {
+    const el = e.target?.closest?.('.career-table-scroll');
+    if (!el) return;
+    if (Math.abs(e.deltaX) > 0 && Math.abs(e.deltaY) > 0) {
+      if (e.cancelable) e.preventDefault();
+      if (Math.abs(e.deltaX) >= Math.abs(e.deltaY)) {
+        const maxLeft = Math.max(0, el.scrollWidth - el.clientWidth);
+        el.scrollLeft = Math.max(0, Math.min(maxLeft, el.scrollLeft + e.deltaX));
+      } else {
+        applyVerticalDelta(el, el.closest('.modal-body'), e.deltaY);
+      }
+    }
+  }, { passive: false });
 }
 
 // 앱 종료/백그라운드 전환 시 자동 저장 플러시 (iOS PWA 포함)

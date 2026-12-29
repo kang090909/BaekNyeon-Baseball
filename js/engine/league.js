@@ -22,6 +22,7 @@ import {
   calcPitchingMetrics,
   getPitcherVeloRpm,
   estimateFairSalary,
+  estimateOverseasSalary,
   computeLeagueSalaryBenchmark,
   pickForeignAge,
   normalizePitchArsenal,
@@ -292,6 +293,38 @@ export class League {
       if ((p.retired || p.isOverseasKorean || p.leftForHigherLeague) && !p.teamId && p.stats) {
         p.stats = createEmptyStats(this.year, null);
       }
+      // 기존 세이브에서 KBO -> MLB/NPB 진출 후에도 직전 KBO 연봉이 그대로 남아 있던 해외파/해외진출 선수 연봉 현실화 보정!
+      if ((p.isOverseasKorean || p.leftForHigherLeague) && !p.teamId && !p.retired) {
+        const kboRows = (p.history || []).filter((h) => h && !h.isOverseas);
+        const lastKboSal = kboRows.length ? Number(kboRows[kboRows.length - 1].salary || 0) : 0;
+        const curLg = String(p.originLeague || p.leftForHigherLeague || 'MLB').toUpperCase();
+        const curOvr = calcOVR(p);
+        for (const h of p.history || []) {
+          if (!h || !h.isOverseas) continue;
+          const hLg = String(h.teamShort || curLg).toUpperCase();
+          const minExpect = hLg === 'MLB' ? 100000 : hLg === 'NPB' ? 45000 : 0;
+          const looksStuck = (lastKboSal > 0 && Math.abs((Number(h.salary) || 0) - lastKboSal) < 500 && (hLg === 'MLB' || hLg === 'NPB'))
+            || (minExpect > 0 && (Number(h.salary) || 0) < minExpect);
+          if (looksStuck) {
+            h.salary = estimateOverseasSalary(hLg, Number(h.ovr) || curOvr, p.age || 28, this.rng, Number(h.year) || this.year, this.startYear || 2026);
+          }
+        }
+        const ovRows = (p.history || []).filter((h) => h && h.isOverseas);
+        const latestOvSal = ovRows.length ? Number(ovRows[ovRows.length - 1].salary || 0) : 0;
+        const minCurExpect = curLg === 'MLB' ? 100000 : curLg === 'NPB' ? 45000 : 0;
+        const curLooksStuck = (lastKboSal > 0 && Math.abs((Number(p.salary) || 0) - lastKboSal) < 500 && (curLg === 'MLB' || curLg === 'NPB'))
+          || (minCurExpect > 0 && (Number(p.salary) || 0) < minCurExpect);
+        if (curLooksStuck) {
+          p.salary = latestOvSal >= minCurExpect
+            ? latestOvSal
+            : estimateOverseasSalary(curLg, curOvr, p.age || 28, this.rng, this.year, this.startYear || 2026);
+        }
+        if (p.contractDeal && (p.postedFromKboYear || p.leftVia)) {
+          p.contractDeal = null;
+          p.pendingExtension = null;
+          p.contractOption = null;
+        }
+      }
     }
     for (const sr of this.seasonRecordsArchive || []) {
       sanitizePitchBucket(sr);
@@ -507,8 +540,8 @@ export class League {
     league.retiredManagerCandidates = [];
     league.teamBestAllTime = {};
     league.records = {
-      season: { avg: null, hr: null, rbi: null, sb: null, batWar: null, w: null, era: null, pso: null, sv: null, pitWar: null },
-      career: { h: null, hr: null, rbi: null, sb: null, batWar: null, w: null, pso: null, sv: null, pitWar: null }
+      season: { avg: null, h: null, hr: null, rbi: null, sb: null, ops: null, batWar: null, w: null, era: null, pso: null, sv: null, hld: null, pitWar: null },
+      career: { h: null, hr: null, rbi: null, sb: null, batWar: null, w: null, pso: null, sv: null, hld: null, pitWar: null }
     };
     league.lastDayGames = [];
     league.lastUserGame = null;
@@ -2194,8 +2227,33 @@ export class League {
     // Award ONLY genuine final All-Time League #1 Records (once per record per season, never intermediate loop passers!)
     if ((this.leagueHistory?.length || 0) >= 2) {
       const recordLabels = {
-        season: { avg: '단일시즌 최고 타율 신기록', hr: '단일시즌 최다 홈런 신기록', rbi: '단일시즌 최다 타점 신기록', sb: '단일시즌 최다 도루 신기록', w: '단일시즌 최다승 신기록', era: '단일시즌 최저 ERA 신기록', pso: '단일시즌 최다 탈삼진 신기록', sv: '단일시즌 최다 세이브 신기록' },
-        career: { h: '역대 통산 안타 1위 신기록', hr: '역대 통산 홈런 1위 신기록', rbi: '역대 통산 타점 1위 신기록', sb: '역대 통산 도루 1위 신기록', w: '역대 통산 다승 1위 신기록', pso: '역대 통산 탈삼진 1위 신기록', sv: '역대 통산 세이브 1위 신기록' }
+        season: {
+          avg: '단일시즌 최고 타율 신기록',
+          h: '단일시즌 최다 안타 신기록',
+          hr: '단일시즌 최다 홈런 신기록',
+          rbi: '단일시즌 최다 타점 신기록',
+          sb: '단일시즌 최다 도루 신기록',
+          ops: '단일시즌 최고 OPS 신기록',
+          batWar: '단일시즌 타자 최고 WAR 신기록',
+          w: '단일시즌 최다승 신기록',
+          era: '단일시즌 최저 ERA 신기록',
+          pso: '단일시즌 최다 탈삼진 신기록',
+          sv: '단일시즌 최다 세이브 신기록',
+          hld: '단일시즌 최다 홀드 신기록',
+          pitWar: '단일시즌 투수 최고 WAR 신기록'
+        },
+        career: {
+          h: '역대 통산 안타 1위 신기록',
+          hr: '역대 통산 홈런 1위 신기록',
+          rbi: '역대 통산 타점 1위 신기록',
+          sb: '역대 통산 도루 1위 신기록',
+          batWar: '역대 타자 통산 WAR 1위 신기록',
+          w: '역대 통산 다승 1위 신기록',
+          pso: '역대 통산 탈삼진 1위 신기록',
+          sv: '역대 통산 세이브 1위 신기록',
+          hld: '역대 통산 홀드 1위 신기록',
+          pitWar: '역대 투수 통산 WAR 1위 신기록'
+        }
       };
       for (const bucket of ['season', 'career']) {
         for (const [key, label] of Object.entries(recordLabels[bucket])) {
@@ -4509,7 +4567,11 @@ export class League {
 
     if (!pitcher) {
       const m = calcBattingMetrics(st, p);
-      if (st.pa >= Math.round(this.seasonGames * 2.5)) trySet('season', 'avg', m.avg);
+      if (st.pa >= Math.round(this.seasonGames * 2.5)) {
+        trySet('season', 'avg', m.avg);
+        trySet('season', 'ops', m.ops);
+      }
+      if (st.h > 0) trySet('season', 'h', st.h);
       if (st.hr > 0) trySet('season', 'hr', st.hr);
       if (st.rbi > 0) trySet('season', 'rbi', st.rbi);
       if (st.sb > 0) trySet('season', 'sb', st.sb);
@@ -4539,10 +4601,12 @@ export class League {
       if (st.outs >= Math.round(this.seasonGames * 2.4)) trySet('season', 'era', m.era, true);
       if (st.pso > 0) trySet('season', 'pso', st.pso);
       if (st.sv > 0) trySet('season', 'sv', st.sv);
+      if (st.hld > 0) trySet('season', 'hld', st.hld);
       if (st.war > 0) trySet('season', 'pitWar', st.war);
       if (p.career.w > 0) trySet('career', 'w', p.career.w);
       if (p.career.pso > 0) trySet('career', 'pso', p.career.pso);
       if (p.career.sv > 0) trySet('career', 'sv', p.career.sv);
+      if (p.career.hld > 0) trySet('career', 'hld', p.career.hld);
       if (p.career.war > 0) trySet('career', 'pitWar', p.career.war);
 
       if (st.war >= 1.5 || st.w >= 8 || st.sv >= 15 || st.pso >= 100 || st.outs >= 240) {

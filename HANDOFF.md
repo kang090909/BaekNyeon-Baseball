@@ -1,6 +1,6 @@
 # 《백년야구: 단장의 시대》 프로젝트 인수인계서 (HANDOFF)
 
-> **최종 업데이트**: 2026-12-28 · **현재 버전**: `v84` (`baeknyeon-baseball-v84`)  
+> **최종 업데이트**: 2026-12-29 · **현재 버전**: `v86` (`baeknyeon-baseball-v86`)  
 > **프로젝트 경로**: `/Users/mino/Mino/APP/baeknyeon-baseball/`  
 > **절대 경계 (Scope Rule)**: 같은 상위 폴더 내 `/Users/mino/Mino/APP/app/` (`MoneyBack` 안드로이드 앱)은 **절대 건드리지 않는다.**
 

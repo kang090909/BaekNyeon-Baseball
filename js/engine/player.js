@@ -916,10 +916,43 @@ export function stepRealisticOverseasLeague({
   return cur;
 }
 
-function buildOverseasSeasonRow(player, seasonYear, lgName, ovr, rng) {
+export function estimateOverseasSalary(leagueName, ovr, age = 28, rng = null, year = 2026, startYear = 2026) {
+  const lg = String(leagueName || 'AAA').toUpperCase();
+  const safeOvr = clamp(Number(ovr || 70), 48, 99);
+  const noise = rng ? rng.float(0.88, 1.14) : 1.0;
+  const ageFactor = age >= 35 ? 0.80 : age >= 32 ? 0.92 : 1.0;
+  const cap = getSalaryCapForYear(Number(year || startYear || 2026), Number(startYear || 2026));
+  const capMult = (cap?.ceiling || SALARY_CAP_BASE_CEILING) / SALARY_CAP_BASE_CEILING;
+  let raw = 25000;
+  if (lg === 'MLB') {
+    // MLB 최저연봉 약 10억($760K), 주전 60~180억, 슈퍼스타 200~450억 (샐러리캡 연간 상승률 연동!)
+    if (safeOvr >= 86) raw = (2000000 + (safeOvr - 86) * 240000) * noise * ageFactor * capMult;
+    else if (safeOvr >= 78) raw = (750000 + (safeOvr - 78) * 155000) * noise * ageFactor * capMult;
+    else if (safeOvr >= 72) raw = (250000 + (safeOvr - 72) * 80000) * noise * ageFactor * capMult;
+    else raw = (100000 + Math.max(0, safeOvr - 64) * 18000) * noise * ageFactor * capMult;
+    return Math.max(Math.round((100000 * capMult) / 1000) * 1000, Math.round(raw / 10000) * 10000);
+  }
+  if (lg === 'NPB') {
+    // NPB 주전 10~35억, 특급 35~70억 (샐러리캡 연간 상승률 연동!)
+    if (safeOvr >= 80) raw = (300000 + (safeOvr - 80) * 38000) * noise * ageFactor * capMult;
+    else if (safeOvr >= 72) raw = (110000 + (safeOvr - 72) * 23000) * noise * ageFactor * capMult;
+    else raw = (50000 + Math.max(0, safeOvr - 62) * 6000) * noise * ageFactor * capMult;
+    return Math.max(Math.round((45000 * capMult) / 1000) * 1000, Math.round(raw / 10000) * 10000);
+  }
+  if (lg === 'AAA') {
+    raw = (18000 + Math.max(0, safeOvr - 62) * 3500) * noise * capMult;
+    return clamp(Math.round(raw / 1000) * 1000, Math.round((12000 * capMult) / 1000) * 1000, Math.round((110000 * capMult) / 1000) * 1000);
+  }
+  // AA / NPB2군 / CPBL / ABL / 멕시코 / 독립리그
+  raw = (8000 + Math.max(0, safeOvr - 58) * 1400) * noise * capMult;
+  return clamp(Math.round(raw / 1000) * 1000, Math.round((6000 * capMult) / 1000) * 1000, Math.round((48000 * capMult) / 1000) * 1000);
+}
+
+function buildOverseasSeasonRow(player, seasonYear, lgName, ovr, rng, startYear = 2026) {
   const pitcher = isPitcher(player.pos);
   const isTopTier = lgName === 'MLB';
   const isHighTier = lgName === 'NPB';
+  const overseasSal = estimateOverseasSalary(lgName, ovr, player.age || 28, rng, seasonYear, startYear);
 
   if (pitcher) {
     const isSP = player.pos === 'SP';
@@ -948,7 +981,7 @@ function buildOverseasSeasonRow(player, seasonYear, lgName, ovr, rng) {
     const war = Number(clamp((4.5 - era) * (outs / 3) / 100, -0.8, 5.8).toFixed(2));
     return {
       row: {
-        year: seasonYear, teamId: null, teamShort: lgName, isOverseas: true, ovr, salary: player.salary || 75000,
+        year: seasonYear, teamId: null, teamShort: lgName, isOverseas: true, ovr, salary: overseasSal,
         pg, gs, outs, w, l, hld, sv, pso, qs, qsp: Math.round(qs * 0.30), cg: isSP && !isTopTier && rng.chance(0.15) ? 1 : 0, sho: 0,
         phbp: rng.int(1, 6), ph, phr, pbb, er, wp: rng.int(1, 5), irsPct: rng.int(20, 42),
         avgVelo: v.avgVelo, maxVelo: v.maxVelo, avgRpm: v.avgRpm, maxRpm: v.maxRpm,
@@ -980,7 +1013,7 @@ function buildOverseasSeasonRow(player, seasonYear, lgName, ovr, rng) {
   const war = Number(clamp((ops - 0.70) * (g / 130) * 12 + rng.gaussian(0, 0.4), -0.6, 6.2).toFixed(2));
   return {
     row: {
-      year: seasonYear, teamId: null, teamShort: lgName, isOverseas: true, ovr, salary: player.salary || 75000,
+      year: seasonYear, teamId: null, teamShort: lgName, isOverseas: true, ovr, salary: overseasSal,
       g, pa, ab, h, d2, d3, hr, rbi, r, sb, bb, so,
       avg, obp, slg, ops, wrcPlus, fpct: Number(rng.float(0.970, 0.995).toFixed(3)),
       ast: rng.int(4, 140), war, bWar: war, dWar: 0
@@ -1027,9 +1060,13 @@ export function appendOverseasSeasonHistory(player, seasonYear, rng, yearIdx = 2
     startYear
   });
   player.originLeague = lgName;
-  const { row, summary } = buildOverseasSeasonRow(player, seasonYear, lgName, ovr, rng);
+  const { row, summary } = buildOverseasSeasonRow(player, seasonYear, lgName, ovr, rng, startYear);
   player.history.push(row);
   player.prevLeagueStats = summary;
+  // 현재 해외 리그 소속(해외파 한국인 / 해외 진출 외국인)이면 현재 연봉도 해당 해외 리그 수준으로 갱신!
+  if ((player.isOverseasKorean || player.leftForHigherLeague) && !player.teamId && row.salary) {
+    player.salary = row.salary;
+  }
 }
 
 export function rebuildOverseasHistoryRealistically(player, rng, startYear = 2026) {
@@ -1064,7 +1101,7 @@ export function rebuildOverseasHistoryRealistically(player, rng, startYear = 202
       rng,
       startYear
     });
-    const { row, summary } = buildOverseasSeasonRow(player, yr, lgName, ovr, rng);
+    const { row, summary } = buildOverseasSeasonRow(player, yr, lgName, ovr, rng, startYear);
     rebuilt.push(row);
     player.history.push(row);
     prevPrevLg = prevLg;

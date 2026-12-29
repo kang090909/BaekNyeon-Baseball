@@ -106,7 +106,7 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
 
   const faRemain = isRetired
     ? (p.retiredYear ? `${p.retiredYear}년` : '-')
-    : isOverseasForeigner
+    : (isOverseasForeigner || isCurrentlyOverseasKR)
       ? `${p.originLeague || p.leftForHigherLeague || '해외'}`
       : (p.isForeign || p.isAsiaQuarter)
         ? (p.isAsiaQuarter ? '아시아쿼터(1년)' : '외국인(1년)')
@@ -493,7 +493,7 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
           </div>
 
           ${(() => {
-            if (isRetired || isOverseasForeigner) return '';
+            if (isRetired || isOverseasForeigner || isCurrentlyOverseasKR) return '';
             const cards = [];
             if (hasPendingExt) {
               const ext = p.pendingExtension;
@@ -612,7 +612,7 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
               g.years.sort((a, b) => a - b);
               return g;
             });
-            const hasAny = groupedItems.length || ungrouped.length || p.milestones.length || liveTop100Badges.length;
+            const hasAny = groupedItems.length || ungrouped.length || liveTop100Badges.length;
             if (!hasAny) return '';
             const renderGroupChip = (g) => {
               const cnt = g.years.length;
@@ -631,7 +631,6 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
               <div class="chip-row awards-chip-row" style="margin-bottom:0">
                 ${groupedItems.map(renderGroupChip).join('')}
                 ${ungrouped.map((a) => `<span class="tag gold">${esc(a)}</span>`).join('')}
-                ${p.milestones.map((m) => `<span class="tag green">🏆 ${esc(m)}</span>`).join('')}
                 ${liveTop100Badges.map((b) => `<span class="tag blue">📊 ${esc(b)}</span>`).join('')}
               </div>
             </div>

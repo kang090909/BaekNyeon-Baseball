@@ -20,6 +20,7 @@ import {
   appendOverseasSeasonHistory,
   pickForeignAge,
   estimateFairSalary,
+  estimateOverseasSalary,
   evaluateTradeValue,
   mergeStatsInto,
   createEmptyStats,
@@ -1647,6 +1648,7 @@ export function approvePostingTransfer(league, player, targetLeague, postingFee)
   const team = league.getTeam(player.teamId);
   if (team) team.budget += postingFee;
   player.prevTeamId = player.teamId;
+  player.prevSalary = player.salary;
   player.originKboTeamId = player.teamId;
   player.leftVia = 'POSTING';
   player.postedFromKboYear = league.year;
@@ -1654,6 +1656,12 @@ export function approvePostingTransfer(league, player, targetLeague, postingFee)
   player.stats = createEmptyStats(league.year, null);
   player.isOverseasKorean = true;
   player.originLeague = targetLeague;
+  // 해외 리그 진출 시 해당 리그 수준(MLB/NPB)에 맞는 새 연봉·계약 기간 적용 (샐러리캡 연간 상승률 연동!)
+  player.salary = estimateOverseasSalary(targetLeague, calcOVR(player), player.age, league.rng, league.year, league.startYear || 2026);
+  player.contractYears = targetLeague === 'MLB' ? league.rng.int(4, 6) : league.rng.int(2, 4);
+  player.contractDeal = null;
+  player.pendingExtension = null;
+  player.contractOption = null;
   league.players = league.players.filter((x) => x.id !== player.id);
   league.overseasKoreans = league.overseasKoreans || [];
   league.overseasKoreans.push(player);
@@ -1954,6 +1962,12 @@ export function prepareRosterAndForeignPhase(league) {
       p.postedFromKboYear = league.year;
       p.isOverseasKorean = true;
       p.originLeague = targetLg;
+      // FA 해외 진출 시 대상 리그(MLB/NPB)에 맞는 새 연봉·계약 기간 적용 (샐러리캡 연간 상승률 연동!)
+      p.salary = estimateOverseasSalary(targetLg, ovr, p.age, league.rng, league.year, league.startYear || 2026);
+      p.contractYears = targetLg === 'MLB' ? league.rng.int(4, 6) : league.rng.int(2, 4);
+      p.contractDeal = null;
+      p.pendingExtension = null;
+      p.contractOption = null;
       league.players = league.players.filter((x) => x.id !== p.id);
       league.overseasKoreans = league.overseasKoreans || [];
       league.overseasKoreans.push(p);

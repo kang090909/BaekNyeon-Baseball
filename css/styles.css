@@ -1976,7 +1976,7 @@ tr.career-high-row {
   overflow-y: auto;
   overflow-x: auto;
   overscroll-behavior: contain;
-  -webkit-overflow-scrolling: touch;
+  touch-action: none;
 }
 
 /* 명예의 전당 / 영구결번 선수 프로필 은은한 배경 차별화 (#19) */
