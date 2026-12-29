@@ -309,14 +309,14 @@ export function renderLeagueView(league, uiState) {
         </div>
         ${renderMajorRow('정규시즌 MVP', snap.mvp, false, true)}
         ${renderMajorRow('신인왕', snap.roy)}
+        ${(isMLB || snap.jangHyoJo) ? renderMajorRow('장효조상', snap.jangHyoJo) : ''}
+        ${(isMLB || snap.choiDongWon) ? renderMajorRow('최동원상', snap.choiDongWon) : ''}
+        ${(isMLB || snap.reliever) ? renderMajorRow('올해의 구원투수상', snap.reliever) : ''}
         ${snap.mip ? renderMajorRow('올해의 기량발전상', snap.mip) : ''}
         ${snap.comeback ? renderMajorRow('올해의 재기상', snap.comeback) : ''}
         ${renderMajorRow('올해의 감독상', snap.managerAward, true)}
         ${renderMajorRow('사랑의 골든글러브', snap.loveGG)}
         ${renderMajorRow('페어플레이상', snap.fairPlay)}
-        ${(isMLB || snap.choiDongWon) ? renderMajorRow('최동원상', snap.choiDongWon) : ''}
-        ${(isMLB || snap.jangHyoJo) ? renderMajorRow('장효조상', snap.jangHyoJo) : ''}
-        ${(isMLB || snap.reliever) ? renderMajorRow('올해의 구원투수상', snap.reliever) : ''}
         ${(isMLB || snap.platinum) ? renderMajorRow('플래티넘 글러브', snap.platinum) : ''}
         ${renderMajorRow('포스트시즌 MVP', snap.psMvp, false, true)}
         ${renderMajorRow('한국시리즈 MVP', snap.ksMvp, false, true)}
@@ -350,7 +350,7 @@ export function renderLeagueView(league, uiState) {
                   <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(cur ? fmtShortPlayerName(pRef || cur) : '-')}</span>
                 </div>
                 ${cur?.posBreakdown ? `<div class="fs-10 text-blue" style="line-height:1.3">${renderPosBreakdownHtml(cur.posBreakdown)}</div>` : ''}
-                ${cur?.metric ? `<div class="fs-10 text-gold num" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(cur.metric)}</div>` : ''}
+                ${cur?.metric ? `<div class="fs-10 text-gold num award-mini-metric">${esc(cur.metric)}</div>` : ''}
               </div>
             `;
           }).join('')}

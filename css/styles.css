@@ -1607,7 +1607,7 @@ select.chip option {
 /* Clean 2-col Award Grid */
 .award-grid-2 {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
 }
 
@@ -1620,6 +1620,14 @@ select.chip option {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.award-mini-metric {
+  white-space: normal;
+  word-break: keep-all;
+  line-height: 1.35;
 }
 
 /* Screenshot-1 Live Match Arena */

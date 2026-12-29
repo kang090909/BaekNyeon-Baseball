@@ -229,7 +229,7 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
         const logosHtml = orderedTeams.map((tm, idx) => `
           <span style="display:inline-flex;align-items:center;justify-content:center;border-radius:50%;background:#0f172a;box-shadow:0 0 0 1.5px #0f172a;position:relative;z-index:${idx + 1};${idx > 0 ? 'margin-left:-7px;' : ''}">${renderTeamLogo(tm, 20)}</span>
         `).join('');
-        return `<td class="left"><span class="link-name" data-action="toggle-split" data-key="${r.splitKey}" style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;vertical-align:middle"><span style="display:inline-flex;align-items:center">${logosHtml}</span><span class="fs-10 text-gold">${open ? '▲' : '▼'}</span></span></td>`;
+        return `<td class="left"><span class="link-name" data-action="toggle-split" data-key="${r.splitKey}" style="display:inline-flex;align-items:center;cursor:pointer;vertical-align:middle">${logosHtml}</span></td>`;
       }
       return `<td class="left"><span class="link-name text-gold fw-700" data-action="toggle-split" data-key="${r.splitKey}">${esc(r.teamDisplay || '두팀')} ${open ? '▲' : '▼'}</span></td>`;
     }

@@ -299,8 +299,8 @@ export function buildAwardNominees(league) {
   const mipCands = mipFinalPool
     .sort((a, b) => b.score - a.score)
     .slice(0, 5)
-    .map(({ p, curWar, prevPeakWar, peakBreakout }) =>
-      toCard(p, `종전 커하 ${prevPeakWar.toFixed(1)} → WAR ${curWar.toFixed(1)} (+${peakBreakout.toFixed(1)})`)
+    .map(({ p, curWar, peakBreakout }) =>
+      toCard(p, `WAR ${curWar.toFixed(1)} (${peakBreakout >= 0 ? '+' : ''}${peakBreakout.toFixed(1)})`)
     );
 
   // 올해의 재기상: 예전에 잘했으나 최근 부진·부상·결장(해외리그 이적 제외)을 겪은 뒤 다시 예전 커하 수준으로 복귀한 국내 비신인 선수!
@@ -1001,7 +1001,13 @@ export function backfillHistoricalMipAwards(league) {
       if (hist) hist.mip = null;
       continue; // 올해의 재기상과 동일하게 6년차(5시즌 경과)부터 신설!
     }
-    if (hist.mip) continue;
+    if (hist.mip) {
+      // 기존 '종전 커하 X.X → WAR Y.Y (+Z.Z)' 문구를 간결한 'WAR Y.Y (+Z.Z)'로 정리
+      if (typeof hist.mip.metric === 'string' && hist.mip.metric.includes('→')) {
+        hist.mip.metric = hist.mip.metric.replace(/^.*→\s*/, '').trim();
+      }
+      continue;
+    }
 
     const cands = [];
     for (const p of allPlayers) {
@@ -1052,7 +1058,7 @@ export function backfillHistoricalMipAwards(league) {
       teamId: win.curRow.teamId || win.p.primaryTeamId || win.p.teamId || null,
       pos: win.p.pos,
       war: Number(win.curWar || 0),
-      metric: `종전 커하 ${win.prevPeakWar.toFixed(1)} → WAR ${win.curWar.toFixed(1)} (+${win.peakBreakout.toFixed(1)})`
+      metric: `WAR ${win.curWar.toFixed(1)} (${win.peakBreakout >= 0 ? '+' : ''}${win.peakBreakout.toFixed(1)})`
     };
     hist.mip = card;
     win.p.awards = win.p.awards || [];

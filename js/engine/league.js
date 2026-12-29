@@ -2695,10 +2695,11 @@ export class League {
     const aw = this.offseason?.awards;
     if (!aw) return [];
     const base = ['mvp', 'roy'];
+    if (aw.awardStyle === 'MLB') base.push('jangHyoJo', 'choiDongWon', 'reliever');
     if (aw.allowMip) base.push('mip');
     if (aw.allowComeback) base.push('comeback');
     base.push('manager', 'loveGG', 'fairPlay');
-    if (aw.awardStyle === 'MLB') base.push('choiDongWon', 'jangHyoJo', 'reliever', 'platinum');
+    if (aw.awardStyle === 'MLB') base.push('platinum');
     return base;
   }
 
@@ -2738,7 +2739,7 @@ export class League {
         const prevPeakWar = priorKbo.reduce((mx, h) => Math.max(mx, Number(h.war || 0)), 0);
         const curWar = Number(p.stats.war || 0);
         const diff = curWar - prevPeakWar;
-        metric = `종전 커하 ${prevPeakWar.toFixed(1)} → WAR ${curWar.toFixed(1)} (${diff >= 0 ? '+' : ''}${diff.toFixed(1)})`;
+        metric = `WAR ${curWar.toFixed(1)} (${diff >= 0 ? '+' : ''}${diff.toFixed(1)})`;
       } else if (targetKey === 'comeback' && priorKbo.length > 0) {
         const lastYrRow = priorKbo.find((h) => Number(h.year) === this.year - 1) || null;
         const lastYrWar = lastYrRow ? Number(lastYrRow.war || 0) : 0;

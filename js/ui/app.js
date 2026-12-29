@@ -12,7 +12,7 @@ import { renderLeagueView } from './views/leagueView.js';
 import { renderHistoryView, renderBingoSearchResultsHtml } from './views/historyView.js';
 import { renderPlayerModal } from './views/playerModal.js';
 
-const CACHE_VERSION = 'baeknyeon-baseball-v88';
+const CACHE_VERSION = 'baeknyeon-baseball-v89';
 
 const uiState = {
   tab: 'match',
@@ -145,7 +145,7 @@ if ('serviceWorker' in navigator) {
     window.location.reload();
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js?v=88').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=89').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   });

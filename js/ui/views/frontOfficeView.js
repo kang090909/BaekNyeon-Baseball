@@ -422,17 +422,17 @@ export function renderOffseasonHub(league, uiState, simRuntime) {
         ` : ''}
         ${renderAwardRow('mvp', '정규시즌 MVP')}
         ${renderAwardRow('roy', '신인왕')}
+        ${isMLB ? `
+          ${renderAwardRow('jangHyoJo', '장효조상')}
+          ${renderAwardRow('choiDongWon', '최동원상')}
+          ${renderAwardRow('reliever', '올해의 구원투수상')}
+        ` : ''}
         ${aw.allowMip ? renderAwardRow('mip', '올해의 기량발전상') : ''}
         ${aw.allowComeback ? renderAwardRow('comeback', '올해의 재기상') : ''}
         ${renderAwardRow('manager', '올해의 감독상')}
         ${renderAwardRow('loveGG', '사랑의 골든글러브')}
         ${renderAwardRow('fairPlay', '페어플레이상')}
-        ${isMLB ? `
-          ${renderAwardRow('choiDongWon', '최동원상')}
-          ${renderAwardRow('jangHyoJo', '장효조상')}
-          ${renderAwardRow('reliever', '올해의 구원투수상')}
-          ${renderAwardRow('platinum', '플래티넘 글러브')}
-        ` : ''}
+        ${isMLB ? renderAwardRow('platinum', '플래티넘 글러브') : ''}
         <div class="row-between fs-12 mt-6"><span class="text-sub">포스트시즌 MVP</span><b class="text-gold">${aw.psMvp?.id ? `<span class="link-name" data-action="open-player" data-id="${aw.psMvp.id}">${esc(aw.psMvp.name)}</span>` : esc(aw.psMvp?.name || '-')}</b></div>
         <div class="row-between fs-12 mt-6"><span class="text-sub">한국시리즈 MVP</span><b class="text-gold">${aw.ksMvp?.id ? `<span class="link-name" data-action="open-player" data-id="${aw.ksMvp.id}">${esc(aw.ksMvp.name)}</span>` : esc(aw.ksMvp?.name || '-')}</b></div>
       </div>
@@ -473,7 +473,7 @@ export function renderOffseasonHub(league, uiState, simRuntime) {
                 </div>
                 <div class="fs-12 fw-700" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(cur?.name || '-')}</div>
                 ${cur?.posBreakdown ? `<div class="fs-10 text-blue" style="line-height:1.3">${renderPosBreakdownHtml(cur.posBreakdown)}</div>` : ''}
-                ${cur?.metric ? `<div class="fs-10 text-gold num" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(cur.metric)}</div>` : ''}
+                ${cur?.metric ? `<div class="fs-10 text-gold num award-mini-metric">${esc(cur.metric)}</div>` : ''}
               </div>
             `;
           }).join('')}
