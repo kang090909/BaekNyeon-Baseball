@@ -1403,6 +1403,7 @@ export function createPlayer({
   };
 
   player.salary = estimateFairSalary(player, { benchmark: salaryBenchmark });
+  capturePeakRatings(player);
   if (tier === 'PROSPECT') {
     player.amateurStats = generateAmateurStats(rng, player);
   }
@@ -1623,8 +1624,104 @@ export function applyOffseasonDevelopment(player, manager, rng, opts = {}) {
 
   player.ovrTrend = diff;
   player.peakOvr = Math.max(player.peakOvr || 0, oldOvr, newOvr);
+  capturePeakRatings(player);
   if (!player.peakPotentialTier) player.peakPotentialTier = player.potentialTier;
   return { oldOvr, newOvr, diff, label };
+}
+
+// 최대 오버롤 당시 세부 능력치·구종 스냅샷 기록 (은퇴 후 최고점 능력치·구속·구종 고정용)
+export function capturePeakRatings(player) {
+  if (!player || !player.ratings) return;
+  const ovr = calcOVR(player);
+  const prevPeak = Number(player.peakOvr || 0);
+  if (!player.peakRatings || ovr >= prevPeak) {
+    player.peakOvr = Math.max(prevPeak, ovr);
+    player.peakRatings = { ...player.ratings };
+    if (Array.isArray(player.pitches)) {
+      player.peakPitches = player.pitches.map((pt) => ({ ...pt }));
+    }
+  }
+}
+
+// 은퇴 선수 세부 능력치·구속·구종을 본인 최대 오버롤 당시 기준으로 고정 (기존 세이브 소급 보정 포함)
+export function freezeRetiredPeakSnapshot(player) {
+  if (!player || !player.ratings) return;
+  const histPeakOvr = (player.history || [])
+    .filter((h) => h && !h.isOverseas)
+    .reduce((mx, h) => Math.max(mx, Number(h.ovr || 0)), 0);
+  const curOvr = calcOVR(player);
+  const targetPeak = Math.max(Number(player.peakOvr || 0), histPeakOvr, curOvr);
+  player.peakOvr = targetPeak;
+
+  if (player.peakRatings) {
+    player.ratings = { ...player.peakRatings };
+    if (Array.isArray(player.peakPitches) && player.peakPitches.length > 0) {
+      player.pitches = player.peakPitches.map((pt) => ({ ...pt }));
+    }
+    return;
+  }
+
+  // 기존 세이브에서 peakRatings 저장 없이 은퇴했던 선수: 커리어 최대 OVR 대비 차이만큼 세부 능력치·구종 비례 복원 후 고정
+  const delta = targetPeak - curOvr;
+  if (delta > 0) {
+    const lifted = {};
+    for (const [k, v] of Object.entries(player.ratings)) {
+      const n = Number(v);
+      lifted[k] = Number.isFinite(n) ? clamp(Math.round(n + delta), 28, 99) : v;
+    }
+    player.ratings = lifted;
+    if (Array.isArray(player.pitches)) {
+      player.pitches = player.pitches.map((pt) => ({
+        ...pt,
+        rating: clamp(Math.round((pt.rating || 60) + delta), 35, 99)
+      }));
+    }
+  }
+  player.peakRatings = { ...player.ratings };
+  if (Array.isArray(player.pitches)) {
+    player.peakPitches = player.pitches.map((pt) => ({ ...pt }));
+  }
+}
+
+// 팀 이적 시 팀 애정도 재산정 (이전 팀 애정도를 유지하지 않고 새 팀 상태·선수 성격·이적 사유에 따라 새로 형성!)
+export function recalcAffectionOnTeamChange(player, newTeamId, league, reason = 'TRADE') {
+  if (!player || !newTeamId) return;
+  const rng = league?.rng;
+  const standings = league?.getStandings ? league.getStandings() : [];
+  const rankIdx = standings.findIndex((t) => t.id === newTeamId);
+  const rank = rankIdx >= 0 ? rankIdx + 1 : 5;
+  const isContender = rank <= 3;
+  const isBottom = rank >= 7;
+
+  let base = reason === 'FA' ? 66
+    : (reason === 'DRAFT' || reason === 'UNDRAFTED') ? 68
+    : reason === 'SECOND_DRAFT' ? 56
+    : reason === 'COMP' ? 54
+    : 52; // TRADE
+
+  if (player.valueType === 'WIN') {
+    base += isContender ? 13 : isBottom ? -12 : 1;
+  } else if (player.valueType === 'OPPORTUNITY') {
+    base += isBottom ? 11 : isContender ? -3 : 3;
+  } else if (player.valueType === 'LOYALTY') {
+    base += reason === 'FA' ? -3 : -10;
+    if (isContender) base += 4;
+  }
+
+  const loyalty = Number(player.loyalty ?? 58);
+  const greed = Number(player.greed ?? 55);
+  if (reason === 'TRADE' || reason === 'COMP' || reason === 'SECOND_DRAFT') {
+    if (loyalty >= 75) base -= 6;
+    else if (loyalty <= 40) base += 4;
+  }
+  if (reason === 'FA' && greed >= 70) base += 6;
+  if (isContender && player.valueType !== 'WIN') base += 4;
+  if (isBottom && player.valueType !== 'OPPORTUNITY') base -= 4;
+
+  const jitter = rng ? rng.int(-6, 6) : 0;
+  player.affection = clamp(Math.round(base + jitter), 22, 94);
+  player.unemployedYears = 0;
+  player.releasedInSeason = false;
 }
 
 export function shouldRetire(player, rng) {
@@ -1633,6 +1730,18 @@ export function shouldRetire(player, rng) {
   const potInfo = POTENTIAL_TIERS[player.potentialTier] || POTENTIAL_TIERS.C;
   const healthBonus = (health >= 90 ? 2.4 : (health - 60) * 0.06) + (potInfo.longevityBonus || 0) * 0.35;
   const effAge = player.age - healthBonus;
+
+  // 무소속 선수: 1~5년 사이 자연 은퇴 보장 (5년 도달 시 100% 은퇴)
+  if (!player.teamId) {
+    const unemp = Math.max(0, Number(player.unemployedYears || 0));
+    if (unemp >= 5) return true;
+    if (unemp >= 1) {
+      if (player.unemployedRetireTarget && unemp >= player.unemployedRetireTarget) return true;
+      const baseProb = unemp >= 4 ? 0.80 : unemp >= 3 ? 0.55 : unemp >= 2 ? 0.32 : 0.18;
+      const extra = (player.age >= 33 ? 0.22 : 0) + (ovr < 56 ? 0.22 : ovr < 64 ? 0.08 : -0.05);
+      if (rng.chance(clamp(baseProb + extra, 0.10, 0.96))) return true;
+    }
+  }
 
   // #11 나이가 많거나 오버롤이 낮아도 직전 시즌 성적이 좋으면 웬만하면 현역 연장 (극소수 예외적 은퇴만 허용!)
   const kboHists = (player.history || []).filter((h) => !h.isOverseas);

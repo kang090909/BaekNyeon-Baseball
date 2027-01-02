@@ -1421,7 +1421,7 @@ export function renderOffseasonHub(league, uiState, simRuntime) {
               return `
                 <div class="player-card-row" data-action="open-player" data-id="${tr.playerId}">
                   <div class="row" style="gap:6px;min-width:0;flex:1">
-                    <span class="tag ${tr.faGrade === 'A' ? 'gold' : tr.faGrade === 'B' ? 'blue' : ''}">${tr.faGrade}</span>
+                    <span class="tag ${tr.faGrade === 'A' ? 'gold' : tr.faGrade === 'B' ? 'blue' : ''}">${tr.faGrade || '자유'}</span>
                     ${renderPosPill(tr.pos)}
                     <div style="min-width:0">
                       <div class="fw-700 row" style="gap:4px">
@@ -1581,11 +1581,11 @@ export function renderOffseasonHub(league, uiState, simRuntime) {
                     <div class="fw-700 row" style="gap:4px;flex-wrap:wrap">
                       <span class="link-name" data-action="open-player" data-id="${selFa.id}">${esc(selFa.name)}</span>
                       <span class="fs-11 text-dim">${selFa.age}세</span>
-                      <span class="tag gold">FA ${selFa.faGrade}</span>
+                      <span class="tag ${selFa.faGrade ? 'gold' : ''}">${selFa.faGrade ? `FA ${selFa.faGrade}` : '등급 없음'}</span>
                       ${selFa.prevTeamId === league.userTeamId ? '<span class="tag green">원소속</span>' : ''}
                       ${selFa.returnedFromOverseas ? '<span class="tag blue">해외복귀</span>' : ''}
                     </div>
-                    <div class="fs-11 text-sub">원소속: ${league.getTeam(selFa.prevTeamId)?.short || '해외'} · OVR ${calcOVR(selFa)} · <b>${esc(PLAYER_VALUES[selFa.valueType]?.label || '')}</b></div>
+                    <div class="fs-11 text-sub">원소속: ${league.getTeam(selFa.prevTeamId)?.short || (selFa.isReleasedFA ? '무소속(방출)' : '해외')} · OVR ${calcOVR(selFa)} · <b>${esc(PLAYER_VALUES[selFa.valueType]?.label || '')}</b></div>
                     ${selFa.faGradeReason ? `<div class="fs-10 text-dim">${esc(selFa.faGradeReason)}</div>` : ''}
                     <div class="fs-11 text-gold">희망: ${selFa.askingYears}년 / 연 ${fmtMoney(selFa.askingSalary)}</div>
                   </div>
@@ -1654,9 +1654,9 @@ export function renderOffseasonHub(league, uiState, simRuntime) {
                 <tbody>
                   ${faPool.map((p) => `
                     <tr class="clickable ${p.id === selectedFaId ? 'highlight-user' : ''}" data-action="select-fa" data-id="${p.id}">
-                      <td class="left"><span class="tag ${p.faGrade === 'A' ? 'gold' : p.faGrade === 'B' ? 'blue' : ''}">${p.faGrade}</span></td>
+                      <td class="left"><span class="tag ${p.faGrade === 'A' ? 'gold' : p.faGrade === 'B' ? 'blue' : ''}">${p.faGrade || '없음'}</span></td>
                       <td class="left fw-700">${esc(p.name)} <span class="text-dim fs-11">${p.pos}</span>${p.returnedFromOverseas ? ' <span class="tag blue" style="font-size:9px;padding:0 4px">복귀</span>' : ''}</td>
-                      <td>${esc(league.getTeam(p.prevTeamId)?.short || '해외')}</td>
+                      <td>${esc(league.getTeam(p.prevTeamId)?.short || (p.isReleasedFA ? '무소속' : '해외'))}</td>
                       <td>${p.age}</td><td class="fw-700">${calcOVR(p)}</td><td>${renderPotential(p.potentialTier)}</td>
                       <td>${p.askingYears}년/${fmtMoney(p.askingSalary)}</td>
                     </tr>

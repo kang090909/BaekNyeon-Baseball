@@ -11,14 +11,14 @@ import { clamp } from './rng.js';
 
 // #7 전세계 39개국 공식 기준 평균 오버롤, 대륙, 주력 리그 및 네이밍 풀
 export const WORLD_COUNTRIES = [
-  { name: '미국', flag: '🇺🇸', baseOvr: 125, region: 'AMERICAS', leagues: ['MLB', 'AAA'], style: 'EN' },
-  { name: '도미니카', flag: '🇩🇴', baseOvr: 120, region: 'AMERICAS', leagues: ['MLB', 'LIDOM', 'AAA'], style: 'ES' },
-  { name: '일본', flag: '🇯🇵', baseOvr: 115, region: 'ASIA', leagues: ['NPB', 'MLB'], style: 'JP' },
-  { name: '베네수엘라', flag: '🇻🇪', baseOvr: 110, region: 'AMERICAS', leagues: ['MLB', 'LVBP', 'AAA'], style: 'ES' },
-  { name: '쿠바', flag: '🇨🇺', baseOvr: 110, region: 'AMERICAS', leagues: ['MLB', 'NPB', 'LMP', 'AAA'], style: 'ES' },
-  { name: '푸에르토리코', flag: '🇵🇷', baseOvr: 105, region: 'AMERICAS', leagues: ['MLB', 'LBPRC', 'AAA'], style: 'ES' },
-  { name: '멕시코', flag: '🇲🇽', baseOvr: 105, region: 'AMERICAS', leagues: ['MLB', 'LMP', 'AAA'], style: 'ES' },
-  { name: '캐나다', flag: '🇨🇦', baseOvr: 100, region: 'AMERICAS', leagues: ['MLB', 'AAA', 'AA'], style: 'EN' },
+  { name: '미국', flag: '🇺🇸', baseOvr: 109, region: 'AMERICAS', leagues: ['MLB', 'AAA'], style: 'EN' },
+  { name: '도미니카', flag: '🇩🇴', baseOvr: 107, region: 'AMERICAS', leagues: ['MLB', 'LIDOM', 'AAA'], style: 'ES' },
+  { name: '일본', flag: '🇯🇵', baseOvr: 103, region: 'ASIA', leagues: ['NPB', 'MLB'], style: 'JP' },
+  { name: '베네수엘라', flag: '🇻🇪', baseOvr: 101, region: 'AMERICAS', leagues: ['MLB', 'LVBP', 'AAA'], style: 'ES' },
+  { name: '쿠바', flag: '🇨🇺', baseOvr: 100, region: 'AMERICAS', leagues: ['MLB', 'NPB', 'LMP', 'AAA'], style: 'ES' },
+  { name: '푸에르토리코', flag: '🇵🇷', baseOvr: 98, region: 'AMERICAS', leagues: ['MLB', 'LBPRC', 'AAA'], style: 'ES' },
+  { name: '멕시코', flag: '🇲🇽', baseOvr: 97, region: 'AMERICAS', leagues: ['MLB', 'LMP', 'AAA'], style: 'ES' },
+  { name: '캐나다', flag: '🇨🇦', baseOvr: 95, region: 'AMERICAS', leagues: ['MLB', 'AAA', 'AA'], style: 'EN' },
   { name: '파나마', flag: '🇵🇦', baseOvr: 95, region: 'AMERICAS', leagues: ['MLB', 'AAA', 'AA'], style: 'ES' },
   { name: '니카라과', flag: '🇳🇮', baseOvr: 95, region: 'AMERICAS', leagues: ['AAA', 'AA', 'MLB'], style: 'ES' },
   { name: '브라질', flag: '🇧🇷', baseOvr: 95, region: 'AMERICAS', leagues: ['NPB', 'AAA', 'AA'], style: 'PT' },
@@ -55,10 +55,10 @@ export const WORLD_COUNTRIES = [
 export const COUNTRY_META_MAP = new Map(WORLD_COUNTRIES.map((c) => [c.name, c]));
 export const COUNTRY_POWER = Object.fromEntries(WORLD_COUNTRIES.map((c) => [c.name, c.baseOvr]));
 
-// 각 프로·마이너·윈터 리그 현실 수준 (KBO ≈ AAA = 84 기준)
+// 각 프로·마이너·윈터 리그 현실 수준 (MLB 평균 105 기준)
 export const WORLD_LEAGUE_SPEC = {
-  MLB:   { level: 115, games: 148, pitEnv: 0.00 },
-  NPB:   { level: 96,  games: 132, pitEnv: -0.35 },
+  MLB:   { level: 105, games: 148, pitEnv: 0.00 },
+  NPB:   { level: 92,  games: 132, pitEnv: -0.35 },
   LIDOM: { level: 86,  games: 46,  pitEnv: -0.15 },
   AAA:   { level: 84,  games: 124, pitEnv: 0.15 },
   KBO:   { level: 84,  games: 132, pitEnv: 0.10 },
@@ -181,21 +181,21 @@ function pickInitialWorldLeague(countryMeta, ovr, age, rng, seasonYear = null, s
     return 'ABL';
   }
   if (name === '미국' || name === '캐나다') {
-    if (age <= 20 || ovr < 75) return 'A';
-    if (age <= 22 || ovr < 88) return 'AA';
-    if (ovr >= 106 && age >= 23) return 'MLB';
+    if (age <= 20 || ovr < 74) return 'A';
+    if (age <= 22 || ovr < 85) return 'AA';
+    if (ovr >= 97 && age >= 23) return 'MLB';
     return 'AAA';
   }
   const homeWinter = safePref.find((l) => ['LIDOM', 'LVBP', 'LMP', 'LBPRC'].includes(l));
   if (homeWinter) {
-    if (ovr >= 106 && age >= 23 && rng.chance(0.75)) return 'MLB';
-    if (name === '쿠바' && ovr >= 96 && ovr < 108 && rng.chance(0.28)) return 'NPB';
-    if (ovr >= 88) return rng.chance(0.65) ? 'AAA' : homeWinter;
-    if (ovr >= 78) return rng.chance(0.50) ? 'AA' : homeWinter;
+    if (ovr >= 97 && age >= 23 && rng.chance(0.75)) return 'MLB';
+    if (name === '쿠바' && ovr >= 90 && ovr < 100 && rng.chance(0.28)) return 'NPB';
+    if (ovr >= 85) return rng.chance(0.65) ? 'AAA' : homeWinter;
+    if (ovr >= 76) return rng.chance(0.50) ? 'AA' : homeWinter;
     return homeWinter;
   }
-  if (ovr >= 104 && safePref.includes('MLB') && age >= 23) return 'MLB';
-  if (ovr >= 92 && safePref.includes('NPB')) return 'NPB';
+  if (ovr >= 96 && safePref.includes('MLB') && age >= 23) return 'MLB';
+  if (ovr >= 88 && safePref.includes('NPB')) return 'NPB';
   if (ovr >= 84 && safePref.includes('AAA')) return 'AAA';
   if (ovr >= 74 && safePref.includes('AA')) return 'AA';
   return safePref[safePref.length - 1] || 'A';
@@ -266,10 +266,10 @@ function stepWorldPlayerLeague(countryMeta, {
 
   // 3) AAA -> MLB (특출난 성적 시 콜업, 그 외 AAA 잔류!)
   if (cur === 'AAA') {
-    if ((perf === 'MONSTER' && ovr >= 98 && rng.chance(0.70)) || (perf === 'ELITE' && ovr >= 104 && rng.chance(0.45))) {
+    if ((perf === 'MONSTER' && ovr >= 94 && rng.chance(0.70)) || (perf === 'ELITE' && ovr >= 98 && rng.chance(0.45))) {
       return 'MLB';
     }
-    if (!recentMoved && canMoveTo('NPB') && pref.includes('NPB') && name !== '미국' && age >= 26 && age <= 31 && perf === 'ELITE' && ovr >= 92 && ovr < 102 && rng.chance(0.06)) {
+    if (!recentMoved && canMoveTo('NPB') && pref.includes('NPB') && name !== '미국' && age >= 26 && age <= 31 && perf === 'ELITE' && ovr >= 88 && ovr < 96 && rng.chance(0.06)) {
       return 'NPB';
     }
     if (!recentMoved && perf === 'COLLAPSE' && ovr < 75 && rng.chance(0.28)) {
@@ -280,10 +280,10 @@ function stepWorldPlayerLeague(countryMeta, {
 
   // 4) MLB -> 웬만하면 MLB에 쭉 잔류! 심각한 부진+기량 붕괴 시에만 AAA 강등 (일본→미국→일본 왕복 금지!)
   if (cur === 'MLB') {
-    if (!recentMoved && perf === 'COLLAPSE' && ovr < 96 && rng.chance(0.35)) {
+    if (!recentMoved && perf === 'COLLAPSE' && ovr < 90 && rng.chance(0.35)) {
       return 'AAA';
     }
-    if (!recentMoved && perf === 'POOR' && ovr < 88 && rng.chance(0.25)) {
+    if (!recentMoved && perf === 'POOR' && ovr < 84 && rng.chance(0.25)) {
       return 'AAA';
     }
     return 'MLB';
@@ -291,13 +291,13 @@ function stepWorldPlayerLeague(countryMeta, {
 
   // 5) NPB2군 -> NPB 1군 승격
   if (cur === 'NPB2군') {
-    if (perf === 'MONSTER' || perf === 'ELITE' || (perf === 'GOOD' && ovr >= 84 && rng.chance(0.60)) || ovr >= 92) return 'NPB';
+    if (perf === 'MONSTER' || perf === 'ELITE' || (perf === 'GOOD' && ovr >= 82 && rng.chance(0.60)) || ovr >= 89) return 'NPB';
     return 'NPB2군';
   }
 
   // 6) NPB -> 웬만하면 NPB에 쭉 잔류! 진짜 특출난 슈퍼스타 성적(MONSTER)일 때만 MLB 진출
   if (cur === 'NPB') {
-    if (!recentMoved && canMoveTo('MLB') && perf === 'MONSTER' && ovr >= 114 && age <= 29 && rng.chance(0.28)) {
+    if (!recentMoved && canMoveTo('MLB') && perf === 'MONSTER' && ovr >= 103 && age <= 29 && rng.chance(0.28)) {
       return 'MLB';
     }
     if (!recentMoved && perf === 'COLLAPSE' && ovr < 80 && rng.chance(0.28)) {
@@ -328,7 +328,7 @@ function stepWorldPlayerLeague(countryMeta, {
 
   // 9) 중남미 자국·윈터 리그 -> 웬만하면 잔류, 특출난 성적(MONSTER) 시에만 상위 진출
   if (['LIDOM', 'LVBP', 'LMP', 'LBPRC'].includes(cur)) {
-    if (!recentMoved && perf === 'MONSTER' && ovr >= 106 && age <= 29 && rng.chance(0.25) && canMoveTo('MLB')) return 'MLB';
+    if (!recentMoved && perf === 'MONSTER' && ovr >= 98 && age <= 29 && rng.chance(0.25) && canMoveTo('MLB')) return 'MLB';
     if (!recentMoved && perf === 'MONSTER' && ovr >= 90 && age <= 28 && rng.chance(0.22) && canMoveTo('AAA')) return 'AAA';
     return cur;
   }
@@ -410,7 +410,7 @@ function simulateWorldPlayerSeasonLine(rng, pos, leagueCode, ovr, year) {
 function createWorldNationalPlayer(league, countryMeta, pos, ageOverride = null, yearForHist = null) {
   const rng = league.rng;
   const age = ageOverride ?? rng.int(20, 33);
-  const ovr = clamp(Math.round(countryMeta.baseOvr + rng.gaussian(0, 5.2)), 48, 138);
+  const ovr = clamp(Math.round(countryMeta.baseOvr + rng.gaussian(0, 5.0)), 48, 120);
   const startYear = league.startYear || 2026;
   const curYear = yearForHist ?? league.year;
   const used = new Set((league.worldNationalPlayers?.[countryMeta.name] || []).map((x) => x.name));
@@ -424,7 +424,7 @@ function createWorldNationalPlayer(league, countryMeta, pos, ageOverride = null,
   let prevLine = null;
   for (let y = curYear - priorYears + 1; y <= curYear; y++) {
     const yrsAgo = curYear - y;
-    const pastOvr = clamp(Math.round(ovr - yrsAgo * rng.float(-1.2, 2.0)), 45, 138);
+    const pastOvr = clamp(Math.round(ovr - yrsAgo * rng.float(-1.2, 2.0)), 45, 120);
     const pastAge = Math.max(18, age - yrsAgo);
     const pastLg = stepWorldPlayerLeague(countryMeta, {
       prevLeague: prevLg,
@@ -487,7 +487,7 @@ function ensureCountryRosterUpToYear(league, countryName, targetYear) {
           ? rng.gaussian(-2.4, 2.2)
           : rng.gaussian(-0.2, 1.9);
       const pull = (meta.baseOvr - p.ovr) * 0.08;
-      p.ovr = clamp(Math.round(p.ovr + drift + pull), 45, 138);
+      p.ovr = clamp(Math.round(p.ovr + drift + pull), 45, 120);
       const prevLine = p.history.length ? p.history[p.history.length - 1] : null;
       const prevPrevLine = p.history.length >= 2 ? p.history[p.history.length - 2] : null;
       p.league = stepWorldPlayerLeague(meta, {

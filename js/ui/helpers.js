@@ -126,13 +126,13 @@ export function fmtShortPlayerName(playerOrName, isForeignHint = false) {
 
 export function renderTeamLogo(team, size = 20) {
   if (!team) return `<span class="tag" style="padding:0 4px;font-size:9px">FA</span>`;
-  return `<img class="team-logo-inline" src="./assets/logos/${esc(team.id)}.png?v=89" alt="${esc(team.short)}" title="${esc(team.fullName)}" style="width:${size}px;height:${size}px" loading="lazy" />`;
+  return `<img class="team-logo-inline" src="./assets/logos/${esc(team.id)}.png?v=90" alt="${esc(team.short)}" title="${esc(team.fullName)}" style="width:${size}px;height:${size}px" loading="lazy" />`;
 }
 
 export function renderTeamBadge(team, small = false) {
   if (!team) return `<span class="team-badge ${small ? 'sm' : ''}" style="background:#334155">FA</span>`;
   const sz = small ? 22 : 34;
-  return `<span class="team-logo-wrap ${small ? 'sm' : ''}" title="${esc(team.fullName)}"><img class="team-logo-img" src="./assets/logos/${esc(team.id)}.png?v=89" alt="${esc(team.short)}" width="${sz}" height="${sz}" /></span>`;
+  return `<span class="team-logo-wrap ${small ? 'sm' : ''}" title="${esc(team.fullName)}"><img class="team-logo-img" src="./assets/logos/${esc(team.id)}.png?v=90" alt="${esc(team.short)}" width="${sz}" height="${sz}" /></span>`;
 }
 
 export function renderPosPill(pos) {
@@ -151,23 +151,24 @@ export function renderPlayerQuickStat(p) {
   return `타율 ${fmtAvg(m.avg)} · ${p.stats.hr}홈런 · ${p.stats.rbi}타점 · OPS ${m.ops.toFixed(3)}`;
 }
 
-export function renderAttrBar(label, val) {
+export function renderAttrBar(label, val, category = 'gray') {
   const num = Number(val || 0);
   const pct = Math.max(5, Math.min(100, num));
-  // #6 세부 능력치 바 색상: 100+ 노랑, 90~99 빨강, 80~89 파랑, 70~79 초록, 60~69 밝은 회색, ~59 진한 회색
-  const color = num >= 100 ? 'gold'
-    : num >= 90 ? 'red'
-    : num >= 80 ? 'blue'
-    : num >= 70 ? 'green'
-    : num >= 60 ? 'lightgray'
-    : 'darkgray';
+  // 카테고리별 고정 색상 계열(노-주황 / 파랑 / 초록 / 회색) + 능력치 수치에 따른 미세 명도·채도 6단계 구분!
+  const lv = num >= 100 ? 'lv6'
+    : num >= 90 ? 'lv5'
+    : num >= 80 ? 'lv4'
+    : num >= 70 ? 'lv3'
+    : num >= 60 ? 'lv2'
+    : 'lv1';
+  const catCls = `cat-${category} ${lv}`;
   return `
     <div>
       <div class="attr-item-head">
         <span class="text-sub">${label}</span>
         <span class="num fw-700">${num}</span>
       </div>
-      <div class="bar-track"><div class="bar-fill ${color}" style="width:${pct}%"></div></div>
+      <div class="bar-track"><div class="bar-fill ${catCls}" style="width:${pct}%"></div></div>
     </div>
   `;
 }

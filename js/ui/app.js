@@ -12,7 +12,7 @@ import { renderLeagueView } from './views/leagueView.js';
 import { renderHistoryView, renderBingoSearchResultsHtml } from './views/historyView.js';
 import { renderPlayerModal } from './views/playerModal.js';
 
-const CACHE_VERSION = 'baeknyeon-baseball-v89';
+const CACHE_VERSION = 'baeknyeon-baseball-v90';
 
 const uiState = {
   tab: 'match',
@@ -87,6 +87,7 @@ const uiState = {
   intlBoxSide: 'kr',
   modalGameIdx: null,
   expandedSplits: {},
+  expandedNtCaps: {},
   expandedAwardGroups: {},
   settingsModalOpen: false,
   onboardTeamId: 'BUS',
@@ -145,7 +146,7 @@ if ('serviceWorker' in navigator) {
     window.location.reload();
   });
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js?v=89').then((reg) => {
+    navigator.serviceWorker.register('./sw.js?v=90').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
   });
@@ -2604,6 +2605,12 @@ document.addEventListener('click', (e) => {
     uiState.expandedSplits[k] = !uiState.expandedSplits[k];
     render(); return;
   }
+  if (action === 'toggle-nt-caps') {
+    const id = btn.dataset.id;
+    uiState.expandedNtCaps = uiState.expandedNtCaps || {};
+    uiState.expandedNtCaps[id] = !uiState.expandedNtCaps[id];
+    render(); return;
+  }
   if (action === 'toggle-award-group') {
     const k = btn.dataset.key;
     uiState.expandedAwardGroups = uiState.expandedAwardGroups || {};
@@ -3652,16 +3659,12 @@ if (elMain && elMain.addEventListener) {
     if (!el || !deltaY) return false;
     const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
     if (maxTop > 1) {
-      const before = el.scrollTop;
-      const next = Math.max(0, Math.min(maxTop, before + deltaY));
+      // 연도별 커리어 표 자체가 세로 스크롤 가능하면 표 내부만 스크롤하고, 프로필 모달 전체(.modal-body)는 절대 함께 움직이지 않음!
+      const next = Math.max(0, Math.min(maxTop, el.scrollTop + deltaY));
       el.scrollTop = next;
-      const used = next - before;
-      const remain = deltaY - used;
-      if (Math.abs(remain) > 0.2 && body) {
-        body.scrollTop += remain;
-      }
       return true;
     }
+    // 표가 세로로 넘치지 않는 경우(짧은 커리어)만 프로필 전체 세로 스크롤 허용
     if (body) {
       body.scrollTop += deltaY;
       return true;
@@ -3757,10 +3760,11 @@ if (elMain && elMain.addEventListener) {
   document.addEventListener('touchend', endTouch, { passive: true });
   document.addEventListener('touchcancel', endTouch, { passive: true });
 
-  // 데스크톱 트랙패드 대각선 휠 스크롤도 가로/세로 축 분리
+  // 데스크톱 트랙패드·마우스 휠 스크롤도 가로/세로 축 분리 + 커리어 표 세로 스크롤 시 프로필 전체 스크롤 방지
   document.addEventListener('wheel', (e) => {
     const el = e.target?.closest?.('.career-table-scroll');
     if (!el) return;
+    const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
     if (Math.abs(e.deltaX) > 0 && Math.abs(e.deltaY) > 0) {
       if (e.cancelable) e.preventDefault();
       if (Math.abs(e.deltaX) >= Math.abs(e.deltaY)) {
@@ -3769,6 +3773,9 @@ if (elMain && elMain.addEventListener) {
       } else {
         applyVerticalDelta(el, el.closest('.modal-body'), e.deltaY);
       }
+    } else if (Math.abs(e.deltaY) > 0 && maxTop > 1) {
+      if (e.cancelable) e.preventDefault();
+      el.scrollTop = Math.max(0, Math.min(maxTop, el.scrollTop + e.deltaY));
     }
   }, { passive: false });
 }

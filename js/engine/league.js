@@ -27,7 +27,9 @@ import {
   pickForeignAge,
   normalizePitchArsenal,
   generatePlayerPhysique,
-  generateSecondaryPositions
+  generateSecondaryPositions,
+  capturePeakRatings,
+  freezeRetiredPeakSnapshot
 } from './player.js';
 import { createManager, buildManagerDepthChart } from './manager.js';
 import { generateSchedule, simulateGame } from './simulator.js';
@@ -254,6 +256,31 @@ export class League {
 
     // 기존 세이브에서 누락된 해외 국가대표·해외파 선수들의 과거 연도별 성적 자동 보충!
     backfillAllOverseasHistories(this);
+
+    // 기존 세이브 은퇴 선수: 본인 최대 오버롤 당시 세부 능력치·구속·구종으로 고정
+    for (const rp of [...(this.careerArchive || []), ...(this.hof || [])]) {
+      if (rp) freezeRetiredPeakSnapshot(rp);
+    }
+    for (const ap of this.players || []) {
+      if (ap && !ap.peakRatings) capturePeakRatings(ap);
+    }
+    // 기존 세이브 해외 국가대표 MLB 평균 오버롤 105 기준 1회 보정
+    if (!this.mlbOvrScaleV2 && this.worldNationalPlayers) {
+      for (const list of Object.values(this.worldNationalPlayers)) {
+        for (const wp of list || []) {
+          if (!wp) continue;
+          if (wp.ovr > 112 || wp.league === 'MLB') {
+            wp.ovr = clamp(Math.round(wp.ovr - 10), 48, 120);
+          }
+          for (const h of wp.history || []) {
+            if (h && (h.ovr > 112 || h.league === 'MLB')) {
+              h.ovr = clamp(Math.round(h.ovr - 10), 45, 120);
+            }
+          }
+        }
+      }
+      this.mlbOvrScaleV2 = true;
+    }
 
     // 기존 세이브의 과거 시즌 유틸리티 상 소급 선정·엄격 감사 및 시상 지표 통일!
     if ((this.awardUtilityMigrationVersion || 0) < 3) {
@@ -718,6 +745,22 @@ export class League {
     }
     for (const p of this.players) {
       p.teamId = null;
+    if (!p.isForeign && !p.isAsiaQuarter) {
+      // 시즌 중 방출된 국내 선수는 무소속으로 전환되어 오프시즌 무등급 FA 시장에 등록!
+      p.releasedInSeason = true;
+      p.prevTeamId = releaseTeamId;
+      p.prevSalary = p.salary;
+      p.contractYears = 0;
+      p.contractDeal = null;
+      p.pendingExtension = null;
+      p.contractOption = null;
+      if (this.captainsByTeam?.[releaseTeamId]) {
+        const cap = this.captainsByTeam[releaseTeamId];
+        if (cap.batterId === p.id) cap.batterId = null;
+        if (cap.pitcherId === p.id) cap.pitcherId = null;
+      }
+      if (this.larryBirdByTeam?.[releaseTeamId] === p.id) delete this.larryBirdByTeam[releaseTeamId];
+    }
       p.draftTeamId = null;
       p.inauguralTeamId = null;
       p.isInauguralMember = true;
@@ -1122,7 +1165,13 @@ export class League {
         .sort((a, b) => (a.rosterLevel === 2 ? -1 : 1) - (b.rosterLevel === 2 ? -1 : 1) || calcOVR(a) - calcOVR(b));
       const cut = cands[0];
       if (!cut) break;
+      cut.prevTeamId = teamId;
       cut.teamId = null;
+      cut.releasedInSeason = true;
+      cut.contractYears = 0;
+      cut.contractDeal = null;
+      cut.pendingExtension = null;
+      cut.contractOption = null;
       trimmed += 1;
     }
     return trimmed;
@@ -3277,6 +3326,22 @@ export class League {
       }
     }
     p.teamId = null;
+    if (!p.isForeign && !p.isAsiaQuarter) {
+      // 시즌 중 방출된 국내 선수는 무소속으로 전환되어 오프시즌 무등급 FA 시장에 등록!
+      p.releasedInSeason = true;
+      p.prevTeamId = releaseTeamId;
+      p.prevSalary = p.salary;
+      p.contractYears = 0;
+      p.contractDeal = null;
+      p.pendingExtension = null;
+      p.contractOption = null;
+      if (this.captainsByTeam?.[releaseTeamId]) {
+        const cap = this.captainsByTeam[releaseTeamId];
+        if (cap.batterId === p.id) cap.batterId = null;
+        if (cap.pitcherId === p.id) cap.pitcherId = null;
+      }
+      if (this.larryBirdByTeam?.[releaseTeamId] === p.id) delete this.larryBirdByTeam[releaseTeamId];
+    }
     let extra = '';
     if (p.isForeign || p.isAsiaQuarter) {
       const hasKboHist = (p.history || []).some((h) => !h.isOverseas);
@@ -3743,6 +3808,22 @@ export class League {
       p.prevTeamId = p.teamId;
       p.prevSalary = p.salary;
       p.teamId = null;
+    if (!p.isForeign && !p.isAsiaQuarter) {
+      // 시즌 중 방출된 국내 선수는 무소속으로 전환되어 오프시즌 무등급 FA 시장에 등록!
+      p.releasedInSeason = true;
+      p.prevTeamId = releaseTeamId;
+      p.prevSalary = p.salary;
+      p.contractYears = 0;
+      p.contractDeal = null;
+      p.pendingExtension = null;
+      p.contractOption = null;
+      if (this.captainsByTeam?.[releaseTeamId]) {
+        const cap = this.captainsByTeam[releaseTeamId];
+        if (cap.batterId === p.id) cap.batterId = null;
+        if (cap.pitcherId === p.id) cap.pitcherId = null;
+      }
+      if (this.larryBirdByTeam?.[releaseTeamId] === p.id) delete this.larryBirdByTeam[releaseTeamId];
+    }
       p.faCount = (p.faCount || 0) + 1;
       p.lastFaYear = this.year;
       p.faGrade = p.age >= 35 || p.faCount >= 3 ? 'C' : p.faCount === 2 ? 'B' : 'A';
@@ -3871,6 +3952,22 @@ export class League {
     req.resolved = true;
     // 보류권 포기 시 자유 FA 시장 합류
     p.teamId = null;
+    if (!p.isForeign && !p.isAsiaQuarter) {
+      // 시즌 중 방출된 국내 선수는 무소속으로 전환되어 오프시즌 무등급 FA 시장에 등록!
+      p.releasedInSeason = true;
+      p.prevTeamId = releaseTeamId;
+      p.prevSalary = p.salary;
+      p.contractYears = 0;
+      p.contractDeal = null;
+      p.pendingExtension = null;
+      p.contractOption = null;
+      if (this.captainsByTeam?.[releaseTeamId]) {
+        const cap = this.captainsByTeam[releaseTeamId];
+        if (cap.batterId === p.id) cap.batterId = null;
+        if (cap.pitcherId === p.id) cap.pitcherId = null;
+      }
+      if (this.larryBirdByTeam?.[releaseTeamId] === p.id) delete this.larryBirdByTeam[releaseTeamId];
+    }
     p.prevTeamId = null;
     p.faGrade = 'C';
     p.faGradeReason = '포스팅 보류권 포기 · 자유 FA';
@@ -4561,8 +4658,10 @@ export class League {
       career: { ...p.career },
       teamCareers: p.teamCareers || {},
       history: keepHistory,
-      ratings: { ...(p.ratings || {}) },
-      pitches: (p.pitches || []).map((pt) => ({ ...pt })),
+      ratings: { ...(p.peakRatings || p.ratings || {}) },
+      pitches: (p.peakPitches || p.pitches || []).map((pt) => ({ ...pt })),
+      peakRatings: { ...(p.peakRatings || p.ratings || {}) },
+      peakPitches: (p.peakPitches || p.pitches || []).map((pt) => ({ ...pt })),
       peakOvr,
       peakPotentialTier: p.peakPotentialTier || p.potentialTier || 'B',
       potentialTier: p.peakPotentialTier || p.potentialTier || 'B',

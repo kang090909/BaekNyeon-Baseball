@@ -26,6 +26,9 @@ import {
   createEmptyStats,
   createEmptyCareer,
   applyOffseasonDevelopment,
+  capturePeakRatings,
+  freezeRetiredPeakSnapshot,
+  recalcAffectionOnTeamChange,
   shouldRetire,
   checkHallOfFame,
   checkRetiredNumber
@@ -1099,8 +1102,19 @@ export function archiveSeasonAndRetirements(league) {
   const hofInductees = [];
 
   for (const p of league.players) {
+    capturePeakRatings(p);
     const st = p.stats;
     const played = (st.g > 0 || st.pg > 0);
+    const activeContractType = (!p.isForeign && !p.isAsiaQuarter)
+      ? (p.contractDeal?.type === 'FA'
+        ? 'FA'
+        : p.contractDeal?.type === 'PRE_FA'
+          ? 'PRE_FA'
+          : (p.contractYears || 1) > 1
+            ? ((p.preFAExtendedYear || (p.faCount || 0) === 0) ? 'PRE_FA' : 'FA')
+            : null)
+      : null;
+
     if (played) {
       mergeStatsInto(p.career, st);
       const tid = p.teamId || st.teamId;
@@ -1166,6 +1180,7 @@ export function archiveSeasonAndRetirements(league) {
         age: p.age,
         ovr: calcOVR(p),
         salary: p.salary,
+        contractType: activeContractType,
         g: st.g, dhG: st.dhG || 0, posGames: st.posGames ? { ...st.posGames } : null,
         pa: st.pa, ab: st.ab, h: st.h, d2: st.d2, d3: st.d3, hr: st.hr,
         r: st.r, rbi: st.rbi, sb: st.sb, bb: st.bb, so: st.so,
@@ -1224,6 +1239,31 @@ export function archiveSeasonAndRetirements(league) {
 
       league.updateRecordsWithPlayer(p, st);
       checkMilestones(p, league);
+    } else if (p.teamId && !p.isForeign && !p.isAsiaQuarter && activeContractType) {
+      // FA/비FA 계약 기간 중 해당 연도 1군 출장이 없어도 연봉 계약 이력을 연도별 커리어에 보존!
+      p.history = p.history || [];
+      if (!p.history.some((h) => Number(h.year) === Number(year) && !h.isOverseas)) {
+        p.history.push({
+          year,
+          teamId: p.teamId,
+          age: p.age,
+          ovr: calcOVR(p),
+          salary: p.salary,
+          contractType: activeContractType,
+          noAppearance: true,
+          g: 0, pg: 0, pa: 0, ab: 0, outs: 0, war: 0
+        });
+        if (p.history.length > 26) p.history.shift();
+      }
+    }
+
+    // 무소속 연차 추적 (1~5년 사이 자연 은퇴용)
+    if (!p.teamId && !p.retired) {
+      p.unemployedYears = (p.unemployedYears || 0) + 1;
+      if (!p.unemployedRetireTarget) p.unemployedRetireTarget = league.rng.int(1, 5);
+    } else if (p.teamId) {
+      p.unemployedYears = 0;
+      p.unemployedRetireTarget = null;
     }
 
     if (p.teamId) {
@@ -1328,6 +1368,7 @@ export function archiveSeasonAndRetirements(league) {
     if (shouldRetire(p, league.rng)) {
       p.retired = true;
       p.retiredYear = year;
+      freezeRetiredPeakSnapshot(p);
       const primaryTeamId = getPrimaryTeamId(p);
       p.teamId = null;
       p.stats = createEmptyStats(year, null);
@@ -2301,6 +2342,20 @@ export function prepareRosterAndForeignPhase(league) {
   league.overseasKoreans = remainingOverseas;
   league.offseason.postingReturnOffers = postingReturnOffers;
 
+  // 시즌 중 방출되었거나 무소속 상태인 국내 선수도 FA 시장에 자동 등록 (FA 등급 없음 · 보상 규정 없음!)
+  const inFaIds = new Set([...finalFaPool, ...userPreFAReSign].map((x) => x.id));
+  for (const p of league.players) {
+    if (!p || p.teamId || p.isForeign || p.isAsiaQuarter || p.retired || inFaIds.has(p.id)) continue;
+    p.faGrade = null;
+    p.faGradeReason = '방출·무소속 자유계약 (등급·보상 없음)';
+    p.isReleasedFA = true;
+    p.prevTeamId = null;
+    p.askingSalary = Math.max(4000, Math.round((estimateFairSalary(p, { benchmark: salBench }) * 0.85) / 1000) * 1000);
+    p.askingYears = calcOVR(p) >= 68 ? 2 : 1;
+    finalFaPool.push(p);
+    inFaIds.add(p.id);
+  }
+
   league.offseason.faPool = finalFaPool;
   if (finalFaPool.length > 0) {
     league.addNews(`[FA 공시] 총 ${finalFaPool.length}명의 선수가 FA 시장에 나왔습니다.`, 'accent');
@@ -2752,6 +2807,7 @@ export function executeSecondDraftPick(league, teamId, player) {
   const fromTeamId = player.teamId;
   player.teamId = teamId;
   player.oneClubYears = 0;
+  recalcAffectionOnTeamChange(player, teamId, league, 'SECOND_DRAFT');
   sd.poolIds = sd.poolIds.filter((id) => id !== player.id);
   sd.history.push({
     round: sd.currentRound,
@@ -3348,8 +3404,14 @@ export function bidOnFreeAgent(league, playerId, { years, annualSalary, optionBo
       : null;
     if (!isFormer) {
       player.oneClubYears = 0;
-      if (player.prevTeamId) league.recordExternalFASigning?.(league.userTeamId, player.id);
+      recalcAffectionOnTeamChange(player, league.userTeamId, league, 'FA');
+      if (player.prevTeamId && player.faGrade) league.recordExternalFASigning?.(league.userTeamId, player.id);
     }
+    const wasReleasedFA = Boolean(player.isReleasedFA || !player.faGrade);
+    player.isReleasedFA = false;
+    player.releasedInSeason = false;
+    player.unemployedYears = 0;
+    player.unemployedRetireTarget = null;
     player.stats = createEmptyStats(league.year + 1, league.userTeamId);
     pool.splice(idx, 1);
     fm.signedByTeam[league.userTeamId] = (fm.signedByTeam[league.userTeamId] || 0) + 1;
@@ -3357,15 +3419,17 @@ export function bidOnFreeAgent(league, playerId, { years, annualSalary, optionBo
     const totalVal = guaranteedTotal + optionBonus * years;
     player.contractDeal = { type: 'FA', signedYear: league.year, startYear: league.year + 1, totalYears: years, annualSalary: player.salary, totalValue: totalVal };
     league.recordContractHigh(player, player.salary, totalVal, { isNewDeal: true, years });
+    const gradeTag = player.faGrade ? `${player.faGrade}` : '-';
+    const gradeLabel = player.faGrade ? `${player.faGrade}등급` : '등급 없음';
     fm.transfers.unshift({
-      round: fm.round, playerId: player.id, name: player.name, pos: player.pos, faGrade: player.faGrade,
+      round: fm.round, playerId: player.id, name: player.name, pos: player.pos, faGrade: player.faGrade || null,
       fromTeamId: player.prevTeamId || null, toTeamId: league.userTeamId, years, totalVal, isReSign: isFormer
     });
-    fm.log.unshift(`[${fm.round}R 계약] ${userTeam.short}, ${player.name}(${player.faGrade}) ${years}년 ${(totalVal / 10000).toFixed(1)}억${bestRival ? ` (${bestRival.team.short}과 경합 승리)` : ''}`);
+    fm.log.unshift(`[${fm.round}R 계약] ${userTeam.short}, ${player.name}(${gradeTag}) ${years}년 ${(totalVal / 10000).toFixed(1)}억${bestRival ? ` (${bestRival.team.short}과 경합 승리)` : ''}`);
 
-    // Apply KBO FA A / B / C Compensation if signed from another team!
+    // Apply KBO FA A / B / C Compensation if signed from another team (방출/무등급 FA는 보상 규정 없음!)
     let compMsg = '';
-    if (!isFormer && player.prevTeamId) {
+    if (!isFormer && !wasReleasedFA && player.prevTeamId && player.faGrade) {
       const prevTeam = league.getTeam(player.prevTeamId);
       const prevSal = player.prevSalary || player.askingSalary;
       if (player.faGrade === 'A' || player.faGrade === 'B') {
@@ -3398,7 +3462,7 @@ export function bidOnFreeAgent(league, playerId, { years, annualSalary, optionBo
 
     const optNote = [noDemotion ? '2군거부권' : '', plusYears ? `+${plusYears}년` : '', optionBonus ? `옵션연${(optionBonus / 10000).toFixed(1)}억` : ''].filter(Boolean).join('/');
     league.addNews(
-      `[FA 계약] ${userTeam.fullName}, ${player.name}(${player.faGrade}등급)과 ${years}년 총액 ${(totalVal / 10000).toFixed(1)}억 원${optNote ? `(${optNote})` : ''} 계약!${compMsg}`,
+      `[FA 계약] ${userTeam.fullName}, ${player.name}(${gradeLabel})과 ${years}년 총액 ${(totalVal / 10000).toFixed(1)}억 원${optNote ? `(${optNote})` : ''} 계약!${compMsg}`,
       'gold'
     );
     return { ok: true, signed: true, msg: `${player.name} 영입 성공!${bestRival ? ` (${bestRival.team.short}과 경쟁 승리)` : ''}${compMsg}` };
@@ -3435,6 +3499,7 @@ function autoResolveAIFACompensation(league, faPlayer, signingTeam, prevTeam) {
     if (claimed) {
       claimed.teamId = prevTeam.id;
       claimed.oneClubYears = 0;
+      recalcAffectionOnTeamChange(claimed, prevTeam.id, league, 'COMP');
       claimed.faCompYear = league.year + 1;
       claimed.entryPath = `${league.year + 1} FA 보상선수 이적 (${prevTeam.short})`;
       const fm = ensureFAMarketState(league);
@@ -3605,12 +3670,18 @@ export function stepSingleAIFATeam(league) {
 
       if (!isReSign) {
         target.oneClubYears = 0;
-        if (prevTeamId) league.recordExternalFASigning?.(team.id, target.id);
+        recalcAffectionOnTeamChange(target, team.id, league, 'FA');
+        if (prevTeamId && target.faGrade) league.recordExternalFASigning?.(team.id, target.id);
       }
+      const wasRelAi = Boolean(target.isReleasedFA || !target.faGrade);
+      target.isReleasedFA = false;
+      target.releasedInSeason = false;
+      target.unemployedYears = 0;
+      target.unemployedRetireTarget = null;
       target.teamId = team.id;
       target.faSignedYear = league.year;
       target.lastFaYear = league.year;
-      target.salary = Math.max(8000, cappedSal);
+      target.salary = Math.max(4000, cappedSal);
       target.contractYears = fm.round >= 4 ? Math.min(2, target.askingYears) : target.askingYears;
       target.stats = createEmptyStats(league.year + 1, team.id);
       pool.splice(idx, 1);
@@ -3621,15 +3692,17 @@ export function stepSingleAIFATeam(league) {
       target.contractDeal = { type: 'FA', signedYear: league.year, startYear: league.year + 1, totalYears: target.contractYears, annualSalary: target.salary, totalValue: totalVal };
       league.recordContractHigh(target, target.salary, totalVal, { isNewDeal: true, years: target.contractYears });
       const tagTxt = isReSign ? '원소속 잔류' : '이적';
+      const aiGradeTag = target.faGrade ? `${target.faGrade}` : '-';
+      const aiGradeLbl = target.faGrade ? `${target.faGrade}등급` : '등급 없음';
       fm.transfers.unshift({
-        round: fm.round, playerId: target.id, name: target.name, pos: target.pos, faGrade: target.faGrade,
+        round: fm.round, playerId: target.id, name: target.name, pos: target.pos, faGrade: target.faGrade || null,
         fromTeamId: prevTeamId || null, toTeamId: team.id, years: target.contractYears, totalVal, isReSign
       });
-      lastActionMsg = `${team.short}, ${target.name}(${target.faGrade}) ${target.contractYears}년 ${(totalVal / 10000).toFixed(1)}억 (${tagTxt})`;
+      lastActionMsg = `${team.short}, ${target.name}(${aiGradeTag}) ${target.contractYears}년 ${(totalVal / 10000).toFixed(1)}억 (${tagTxt})`;
       fm.log.unshift(`[${fm.round}R] ${lastActionMsg}`);
-      league.addNews(`[FA ${tagTxt}] ${team.fullName}, ${target.name}(${target.faGrade}등급)과 ${target.contractYears}년 ${(totalVal / 10000).toFixed(1)}억 원 계약.`, isReSign ? 'normal' : 'accent');
+      league.addNews(`[FA ${tagTxt}] ${team.fullName}, ${target.name}(${aiGradeLbl})과 ${target.contractYears}년 ${(totalVal / 10000).toFixed(1)}억 원 계약.`, isReSign ? 'normal' : 'accent');
 
-      if (prevTeamId === league.userTeamId && team.id !== league.userTeamId) {
+      if (!wasRelAi && target.faGrade && prevTeamId === league.userTeamId && team.id !== league.userTeamId) {
         const userTeam = league.getTeam(league.userTeamId);
         const prevSal = target.prevSalary || target.askingSalary;
         if (target.faGrade === 'A' || target.faGrade === 'B') {
@@ -3661,7 +3734,7 @@ export function stepSingleAIFATeam(league) {
           userTeam.budget += cash;
           league.addNews(`[FA 보상금] ${team.short} 이적 ${target.name}(C등급) 보상금 ${(cash / 10000).toFixed(1)}억 원 수령.`, 'gold');
         }
-      } else if (prevTeamId && team.id !== prevTeamId) {
+      } else if (!wasRelAi && target.faGrade && prevTeamId && team.id !== prevTeamId) {
         autoResolveAIFACompensation(league, target, team, league.getTeam(prevTeamId));
       }
     }
@@ -3768,6 +3841,7 @@ export function claimUserFACompensation(league, playerId = null) {
     }
     claimed.teamId = league.userTeamId;
     claimed.oneClubYears = 0;
+    recalcAffectionOnTeamChange(claimed, league.userTeamId, league, 'COMP');
     claimed.faCompYear = league.year + 1;
     claimed.entryPath = `${league.year + 1} FA 보상선수 입단 (${userTeam?.short || ''})`;
     const fm = ensureFAMarketState(league);
@@ -3797,6 +3871,11 @@ export function resolveRemainingFreeAgents(league) {
   const pool = league.offseason.faPool || [];
   const fm = ensureFAMarketState(league);
   for (const p of pool) {
+    // 방출·무등급 자유계약 선수는 기량이 낮으면 강제 계약시키지 않고 무소속 유지 (1~5년 내 자연 은퇴!)
+    if ((p.isReleasedFA || !p.faGrade) && calcOVR(p) < 62 && league.rng.chance(0.75)) {
+      p.teamId = null;
+      continue;
+    }
     const candidates = league.teams
       .filter((t) => t.id !== league.userTeamId && league.getTeamPlayers(t.id).length < ROSTER_MAX_LIMIT)
       .map((t) => {
@@ -3821,11 +3900,19 @@ export function resolveRemainingFreeAgents(league) {
     }
     if (chosen) {
       const isReSign = chosen.id === p.prevTeamId;
-      if (!isReSign) p.oneClubYears = 0;
+      if (!isReSign) {
+        p.oneClubYears = 0;
+        recalcAffectionOnTeamChange(p, chosen.id, league, 'FA');
+      }
+      const wasRelEnd = Boolean(p.isReleasedFA || !p.faGrade);
+      p.isReleasedFA = false;
+      p.releasedInSeason = false;
+      p.unemployedYears = 0;
+      p.unemployedRetireTarget = null;
       p.teamId = chosen.id;
       p.faSignedYear = league.year;
       p.lastFaYear = league.year;
-      const rawSal = Math.max(8000, Math.round((p.askingSalary * league.rng.float(0.68, 0.92)) / 1000) * 1000);
+      const rawSal = Math.max(4000, Math.round((p.askingSalary * league.rng.float(0.68, 0.92)) / 1000) * 1000);
       p.salary = chosenRoom > 8000 ? Math.min(rawSal, Math.floor(chosenRoom / 1000) * 1000) : Math.min(rawSal, 12000);
       p.contractYears = Math.min(p.askingYears, 3);
       p.stats = createEmptyStats(league.year + 1, chosen.id);
@@ -3833,13 +3920,13 @@ export function resolveRemainingFreeAgents(league) {
       p.contractDeal = { type: 'FA', signedYear: league.year, startYear: league.year + 1, totalYears: p.contractYears, annualSalary: p.salary, totalValue: finTot };
       league.recordContractHigh(p, p.salary, finTot, { isNewDeal: true, years: p.contractYears });
       fm.transfers.unshift({
-        round: fm.round, playerId: p.id, name: p.name, pos: p.pos, faGrade: p.faGrade,
+        round: fm.round, playerId: p.id, name: p.name, pos: p.pos, faGrade: p.faGrade || null,
         fromTeamId: p.prevTeamId || null, toTeamId: chosen.id, years: p.contractYears, totalVal: p.salary * p.contractYears, isReSign
       });
-      if (p.prevTeamId && !isReSign) {
+      if (!wasRelEnd && p.faGrade && p.prevTeamId && !isReSign) {
         autoResolveAIFACompensation(league, p, chosen, league.getTeam(p.prevTeamId));
       }
-      fm.log.unshift(`[마감] ${chosen.short}, ${p.name}(${p.faGrade}) ${p.contractYears}년 계약 (${isReSign ? '잔류' : '영입'})`);
+      fm.log.unshift(`[마감] ${chosen.short}, ${p.name}(${p.faGrade || '-'}) ${p.contractYears}년 계약 (${isReSign ? '잔류' : '영입'})`);
     }
   }
   league.offseason.faPool = [];
@@ -4288,11 +4375,15 @@ export function finalizeAcceptedTrade(league, negId, acceptCounter = false) {
   const pNames = [];
   for (const p of userPlayersValid) {
     snapshotTradeSplit(p, p.teamId);
-    p.teamId = neg.partnerId; p.oneClubYears = 0; p.tradeRequested = false; p.preFACooldownGames = 0; uNames.push(p.name);
+    p.teamId = neg.partnerId; p.oneClubYears = 0; p.tradeRequested = false; p.preFACooldownGames = 0;
+    recalcAffectionOnTeamChange(p, neg.partnerId, league, 'TRADE');
+    uNames.push(p.name);
   }
   for (const p of [...partnerPlayersValid, ...thirdPlayersValid]) {
     snapshotTradeSplit(p, p.teamId);
-    p.teamId = league.userTeamId; p.oneClubYears = 0; p.tradeRequested = false; p.preFACooldownGames = 0; pNames.push(p.name);
+    p.teamId = league.userTeamId; p.oneClubYears = 0; p.tradeRequested = false; p.preFACooldownGames = 0;
+    recalcAffectionOnTeamChange(p, league.userTeamId, league, 'TRADE');
+    pNames.push(p.name);
   }
   for (const pk of finalUserPicks) league.transferDraftPick?.(league.userTeamId, pk, neg.partnerId);
   for (const pk of neg.partnerPicks || []) league.transferDraftPick?.(neg.partnerId, pk, league.userTeamId);
@@ -4459,9 +4550,9 @@ export function processAIToAITrades(league) {
         recordMidSeasonTradeSplit(league, p1, t1.id);
         recordMidSeasonTradeSplit(league, p2, t2.id);
         recordMidSeasonTradeSplit(league, p3, t3.id);
-        p1.teamId = t2.id; p1.oneClubYears = 0; p1.tradeRequested = false;
-        p2.teamId = t3.id; p2.oneClubYears = 0; p2.tradeRequested = false;
-        p3.teamId = t1.id; p3.oneClubYears = 0; p3.tradeRequested = false;
+        p1.teamId = t2.id; p1.oneClubYears = 0; p1.tradeRequested = false; recalcAffectionOnTeamChange(p1, t2.id, league, 'TRADE');
+        p2.teamId = t3.id; p2.oneClubYears = 0; p2.tradeRequested = false; recalcAffectionOnTeamChange(p2, t3.id, league, 'TRADE');
+        p3.teamId = t1.id; p3.oneClubYears = 0; p3.tradeRequested = false; recalcAffectionOnTeamChange(p3, t1.id, league, 'TRADE');
         league.trimTeamToRosterLimit?.(t1.id, p3.id);
         league.trimTeamToRosterLimit?.(t2.id, p1.id);
         league.trimTeamToRosterLimit?.(t3.id, p2.id);
@@ -4584,12 +4675,14 @@ export function processAIToAITrades(league) {
     pb.teamId = teamA.id;
     pb.oneClubYears = 0;
     pb.tradeRequested = false;
+    recalcAffectionOnTeamChange(pb, teamA.id, league, 'TRADE');
   }
   for (const pa of pkgA) {
     recordMidSeasonTradeSplit(league, pa, teamA.id);
     pa.teamId = teamB.id;
     pa.oneClubYears = 0;
     pa.tradeRequested = false;
+    recalcAffectionOnTeamChange(pa, teamB.id, league, 'TRADE');
   }
   if (cashToB > 0) {
     tAObj.budget = Math.max(500000, (tAObj.budget || 1000000) - cashToB);
@@ -4740,6 +4833,7 @@ export function resolveIncomingAITradeOffer(league, offerId, accept) {
     p.oneClubYears = 0;
     p.tradeRequested = false;
     p.preFACooldownGames = 0;
+    recalcAffectionOnTeamChange(p, offer.partnerId, league, 'TRADE');
   }
   for (const p of pPlayers) {
     recordMidSeasonTradeSplit(league, p, offer.partnerId);
@@ -4747,6 +4841,7 @@ export function resolveIncomingAITradeOffer(league, offerId, accept) {
     p.oneClubYears = 0;
     p.tradeRequested = false;
     p.preFACooldownGames = 0;
+    recalcAffectionOnTeamChange(p, league.userTeamId, league, 'TRADE');
   }
   for (const pk of offer.partnerPicks || []) league.transferDraftPick?.(offer.partnerId, pk, league.userTeamId);
   league.trimTeamToRosterLimit?.(offer.partnerId);

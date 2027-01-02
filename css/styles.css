@@ -452,6 +452,7 @@ button, input, select {
 .tag {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
   padding: 2px 6px;
   border-radius: 5px;
   font-size: 10px;
@@ -1987,7 +1988,7 @@ tr.career-high-row {
   touch-action: none;
 }
 
-/* 명예의 전당 / 영구결번 선수 프로필 은은한 배경 차별화 (#19) */
+/* 명예의 전당 / 영구결번 / 해외리그 / 은퇴 / 무소속 선수 프로필 은은한 배경 차별화 */
 .modal-sheet.hof-profile {
   background: linear-gradient(180deg, #1d1a14 0%, #121722 46%, #0f1624 100%);
   border-top-color: rgba(234, 185, 91, 0.44);
@@ -1999,6 +2000,61 @@ tr.career-high-row {
   border-top-color: rgba(242, 114, 72, 0.52);
   box-shadow: 0 -10px 28px rgba(235, 92, 62, 0.14);
 }
+
+.modal-sheet.overseas-profile {
+  background: linear-gradient(180deg, #101d32 0%, #101829 48%, #0e1523 100%);
+  border-top-color: rgba(92, 162, 245, 0.42);
+}
+
+.modal-sheet.retired-profile {
+  background: linear-gradient(180deg, #1b1f27 0%, #141820 48%, #10151e 100%);
+  border-top-color: rgba(160, 174, 192, 0.34);
+}
+
+.modal-sheet.freeagent-profile {
+  background: linear-gradient(180deg, #1c172b 0%, #141625 48%, #0f1523 100%);
+  border-top-color: rgba(167, 139, 250, 0.38);
+}
+
+/* 연도별 커리어 연봉 계약 구분 색상 (FA: 연한 초록 / 비FA 다년계약: 연한 파랑) */
+.salary-fa {
+  color: #6ee7b7;
+  font-weight: 700;
+}
+
+.salary-prefa {
+  color: #7dd3fc;
+  font-weight: 700;
+}
+
+/* 세부 능력치 카테고리별 바 색상 + 수치(lv1~lv6)별 미세 명도·채도 단계 */
+.bar-fill.cat-amber.lv1 { background: linear-gradient(90deg, #7c4d1a, #965e21); }
+.bar-fill.cat-amber.lv2 { background: linear-gradient(90deg, #a6661c, #c27921); }
+.bar-fill.cat-amber.lv3 { background: linear-gradient(90deg, #c97d1a, #e09124); }
+.bar-fill.cat-amber.lv4 { background: linear-gradient(90deg, #e08d16, #f5a828); }
+.bar-fill.cat-amber.lv5 { background: linear-gradient(90deg, #f29b0f, #fbbf24); }
+.bar-fill.cat-amber.lv6 { background: linear-gradient(90deg, #f97316, #fde047); }
+
+.bar-fill.cat-blue.lv1 { background: linear-gradient(90deg, #1f3c63, #294e80); }
+.bar-fill.cat-blue.lv2 { background: linear-gradient(90deg, #254f85, #3164a8); }
+.bar-fill.cat-blue.lv3 { background: linear-gradient(90deg, #2764b0, #387dd4); }
+.bar-fill.cat-blue.lv4 { background: linear-gradient(90deg, #2c7de8, #4e9dff); }
+.bar-fill.cat-blue.lv5 { background: linear-gradient(90deg, #3898ff, #66bcff); }
+.bar-fill.cat-blue.lv6 { background: linear-gradient(90deg, #38bdf8, #99e5ff); }
+
+.bar-fill.cat-green.lv1 { background: linear-gradient(90deg, #1b4938, #245f49); }
+.bar-fill.cat-green.lv2 { background: linear-gradient(90deg, #1f6249, #2a7d5e); }
+.bar-fill.cat-green.lv3 { background: linear-gradient(90deg, #227c5a, #2f9f73); }
+.bar-fill.cat-green.lv4 { background: linear-gradient(90deg, #279b6c, #3ac48b); }
+.bar-fill.cat-green.lv5 { background: linear-gradient(90deg, #2fbe80, #52e2a0); }
+.bar-fill.cat-green.lv6 { background: linear-gradient(90deg, #34d399, #86efac); }
+
+.bar-fill.cat-gray.lv1 { background: linear-gradient(90deg, #3d4656, #4e596d); }
+.bar-fill.cat-gray.lv2 { background: linear-gradient(90deg, #525d70, #67758c); }
+.bar-fill.cat-gray.lv3 { background: linear-gradient(90deg, #6a778f, #8291ab); }
+.bar-fill.cat-gray.lv4 { background: linear-gradient(90deg, #8594ab, #a0afc7); }
+.bar-fill.cat-gray.lv5 { background: linear-gradient(90deg, #a5b3c9, #c4d0e3); }
+.bar-fill.cat-gray.lv6 { background: linear-gradient(90deg, #cbd5e1, #e8eef7); }
 
 .career-table-scroll thead th {
   position: sticky;

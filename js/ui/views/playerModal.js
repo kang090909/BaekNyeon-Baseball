@@ -6,9 +6,9 @@ import {
   calcPitchingMetrics,
   getPitcherVeloRpm,
   estimateFairSalary,
-  computePitchUsage
+  computePitchUsage,
+  freezeRetiredPeakSnapshot
 } from '../../engine/player.js';
-import { isLarryBirdEligible } from '../../engine/offseason.js';
 import {
   esc,
   fmtMoney,
@@ -68,18 +68,24 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
   const p = league.getPlayer(playerId);
   if (!p) return '';
   const isRetired = Boolean(p.isRetiredProfile || p.retiredYear || p.retired);
+  // 은퇴 선수는 본인 최대 오버롤 당시 세부 능력치·구속·구종 기준으로 고정 표시!
+  if (isRetired) freezeRetiredPeakSnapshot(p);
+  const displayRatings = isRetired && p.peakRatings ? p.peakRatings : (p.ratings || {});
+  const displayPitches = isRetired && Array.isArray(p.peakPitches) && p.peakPitches.length > 0 ? p.peakPitches : (p.pitches || []);
+  const statViewPlayer = isRetired ? { ...p, ratings: displayRatings, pitches: displayPitches } : p;
   const team = !isRetired && p.teamId ? league.getTeam(p.teamId) : (p.primaryTeamId ? league.getTeam(p.primaryTeamId) : (p.teamId ? league.getTeam(p.teamId) : null));
-  const ovr = calcOVR(p);
+  const ovr = calcOVR(statViewPlayer);
   const histPeakOvr = (p.history || []).filter((h) => !h.isOverseas).reduce((mx, h) => Math.max(mx, Number(h.ovr || 0)), 0);
   const displayOvr = isRetired ? Math.max(p.peakOvr || 0, histPeakOvr, ovr) : ovr;
   const displayPot = isRetired ? (p.peakPotentialTier || p.potentialTier) : p.potentialTier;
   const pitcher = isPitcher(p.pos);
   const sBat = !pitcher ? calcBattingMetrics(p.stats, p) : null;
   const sPit = pitcher ? calcPitchingMetrics(p.stats, p) : null;
-  const velo = pitcher ? getPitcherVeloRpm(p) : null;
-  const pitchWithUsage = pitcher ? computePitchUsage(p.pitches || [], p.pos) : [];
+  const velo = pitcher ? getPitcherVeloRpm(statViewPlayer) : null;
+  const pitchWithUsage = pitcher ? computePitchUsage(displayPitches, p.pos) : [];
   const valInfo = PLAYER_VALUES[p.valueType] || PLAYER_VALUES.LOYALTY;
   const expandedSplits = uiState.expandedSplits || {};
+  const ntCapsOpen = Boolean(uiState.expandedNtCaps?.[p.id]);
 
   const isMyPlayer = !isRetired && p.teamId === league.userTeamId;
   const isForeignScout = !isRetired && (league.foreignPool || []).some((x) => x.id === p.id);
@@ -118,44 +124,58 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
 
   const attrHtml = pitcher
     ? `
-      ${renderAttrBar('구속', p.ratings.velocity)}
-      ${renderAttrBar('구위', p.ratings.stuff)}
-      ${renderAttrBar('제구', p.ratings.control)}
-      ${renderAttrBar('멘탈', p.ratings.mental)}
-      ${renderAttrBar('체력', p.ratings.stamina)}
-      ${renderAttrBar('속구', p.ratings.fastball)}
-      ${renderAttrBar('변화', p.ratings.breaking)}
-      ${renderAttrBar('수비', p.ratings.fielding)}
-      ${renderAttrBar('강습', p.ratings.reflex)}
-      ${renderAttrBar('견제', p.ratings.pickoff)}
-      ${renderAttrBar('상성', p.ratings.matchup)}
-      ${renderAttrBar('건강', p.ratings.health)}
+      ${renderAttrBar('구속', displayRatings.velocity, 'amber')}
+      ${renderAttrBar('구위', displayRatings.stuff, 'amber')}
+      ${renderAttrBar('제구', displayRatings.control, 'amber')}
+      ${renderAttrBar('멘탈', displayRatings.mental, 'amber')}
+      ${renderAttrBar('체력', displayRatings.stamina, 'amber')}
+      ${renderAttrBar('속구', displayRatings.fastball, 'amber')}
+      ${renderAttrBar('변화', displayRatings.breaking, 'amber')}
+      ${renderAttrBar('수비', displayRatings.fielding, 'green')}
+      ${renderAttrBar('강습', displayRatings.reflex, 'green')}
+      ${renderAttrBar('견제', displayRatings.pickoff, 'green')}
+      ${renderAttrBar('상성', displayRatings.matchup, 'gray')}
+      ${renderAttrBar('건강', displayRatings.health, 'gray')}
     `
     : `
-      ${renderAttrBar('컨택', p.ratings.contact)}
-      ${renderAttrBar('장타', p.ratings.power)}
-      ${renderAttrBar('멘탈', p.ratings.mental)}
-      ${renderAttrBar('선구', p.ratings.eye)}
-      ${renderAttrBar('주력', p.ratings.speed)}
-      ${renderAttrBar('주루', p.ratings.baserunning)}
-      ${renderAttrBar('포구', p.ratings.fielding)}
-      ${renderAttrBar('강습', p.ratings.reflex)}
-      ${renderAttrBar('송구', p.ratings.throw)}
-      ${renderAttrBar('어깨', p.ratings.arm ?? p.ratings.throw)}
-      ${renderAttrBar('상성', p.ratings.matchup)}
-      ${renderAttrBar('건강', p.ratings.health)}
+      ${renderAttrBar('컨택', displayRatings.contact, 'amber')}
+      ${renderAttrBar('장타', displayRatings.power, 'amber')}
+      ${renderAttrBar('멘탈', displayRatings.mental, 'amber')}
+      ${renderAttrBar('선구', displayRatings.eye, 'amber')}
+      ${renderAttrBar('주력', displayRatings.speed, 'blue')}
+      ${renderAttrBar('주루', displayRatings.baserunning, 'blue')}
+      ${renderAttrBar('포구', displayRatings.fielding, 'green')}
+      ${renderAttrBar('강습', displayRatings.reflex, 'green')}
+      ${renderAttrBar('송구', displayRatings.throw, 'green')}
+      ${renderAttrBar('어깨', displayRatings.arm ?? displayRatings.throw, 'green')}
+      ${renderAttrBar('상성', displayRatings.matchup, 'gray')}
+      ${renderAttrBar('건강', displayRatings.health, 'gray')}
     `;
+
+  const curContractType = (!p.isForeign && !p.isAsiaQuarter)
+    ? (p.contractDeal?.type === 'FA'
+      ? 'FA'
+      : p.contractDeal?.type === 'PRE_FA'
+        ? 'PRE_FA'
+        : (p.contractYears || 1) > 1
+          ? ((p.preFAExtendedYear || (p.faCount || 0) === 0) ? 'PRE_FA' : 'FA')
+          : null)
+    : null;
+  const showCurContractOnly = !hasCurPlayed && !isRetired && !isScoutCandidate && !isCurrentlyOverseasKR && !isOverseasForeigner
+    && Boolean(p.teamId) && !alreadyArchivedStatsYear && Boolean(curContractType) && (league.currentDay || 0) > 0;
 
   const allSeasonRows = [];
   const seenRowKeys = new Set();
-  if (hasCurPlayed) {
-    const curSplits = buildCurrentSeasonSplits(league, p, pitcher, velo);
+  if (hasCurPlayed || showCurContractOnly) {
+    const curSplits = hasCurPlayed ? buildCurrentSeasonSplits(league, p, pitcher, velo) : null;
     seenRowKeys.add(`${league.year}_KBO`);
     allSeasonRows.push({
       year: `${league.year}*`,
       numYear: league.year,
       isCurrentSeason: true,
       isOverseas: false,
+      noAppearance: !hasCurPlayed,
+      contractType: curContractType,
       splitKey: `${p.id}_${league.year}`,
       teamId: p.teamId,
       teamShort: team?.short || '-',
@@ -251,37 +271,64 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
     return '';
   };
 
+  // 기존 세이브 행의 FA / 비FA 다년계약 유형 추론 + 연봉 셀 색상 결정 (FA: 연한 초록, 비FA: 연한 파랑)
+  const inferRowContractType = (r) => {
+    if (!r || r.isOverseas || p.isForeign || p.isAsiaQuarter) return null;
+    if (r.contractType === 'FA' || r.contractType === 'PRE_FA') return r.contractType;
+    const yr = Number(r.numYear || 0);
+    if (p.contractDeal && yr > 0) {
+      const sy = Number(p.contractDeal.startYear || (Number(p.contractDeal.signedYear || 0) + 1));
+      const ey = sy + Math.max(1, Number(p.contractDeal.totalYears || 1)) - 1;
+      if (yr >= sy && yr <= ey) return p.contractDeal.type === 'PRE_FA' ? 'PRE_FA' : 'FA';
+    }
+    if (p.faSignedYear && yr > Number(p.faSignedYear) && yr <= Number(p.faSignedYear) + 5 && Number(r.salary || 0) >= 15000) {
+      return 'FA';
+    }
+    if (p.preFAExtendedYear && yr > Number(p.preFAExtendedYear) && yr <= Number(p.preFAExtendedYear) + 6 && Number(r.salary || 0) >= 15000) {
+      return 'PRE_FA';
+    }
+    return null;
+  };
+  const renderSalaryCell = (r, isTotal, isSub) => {
+    if (isSub || !r.salary) return '<td>-</td>';
+    if (isTotal) return `<td class="fw-700">${fmtMoney(r.salary)}</td>`;
+    const cType = inferRowContractType(r);
+    const cls = cType === 'FA' ? 'salary-fa' : cType === 'PRE_FA' ? 'salary-prefa' : '';
+    return `<td class="${cls}">${fmtMoney(r.salary)}</td>`;
+  };
+
   // #11 기본 화면 맨 오른쪽에 타율이 딱 보이도록 배치 + 현재/데뷔/커리어하이 행 배경 구분 (#8)
   const renderBatRow = (r, isTotal = false, isSub = false) => {
     const rowCls = getRowHighlightCls(r, isTotal, isSub);
+    const blankStats = !isTotal && !isSub && !r.isOverseas && (Boolean(r.noAppearance) || ((r.g || 0) === 0 && (r.pa || 0) === 0));
     const main = `
       <tr class="${rowCls}" style="${isSub ? 'background:rgba(255,255,255,0.025)' : ''}">
         <td class="left fw-700">${isSub ? '' : r.year}</td>
         ${renderTeamCell(r, isSub)}
         <td>${isSub ? '-' : (r.ovr ?? '-')}</td>
-        <td>${r.g || 0}</td>
-        <td>${r.ab || 0}</td>
-        <td>${r.h || 0}</td>
-        <td>${r.hr || 0}</td>
-        <td>${r.rbi || 0}</td>
-        <td class="fw-700 text-gold">${fmtAvg(r.avg)}</td>
-        <td>${fmtAvg(r.obp)}</td>
-        <td>${fmtAvg(r.slg)}</td>
-        <td>${(r.ops || 0).toFixed(3)}</td>
-        <td>${r.wrcPlus || 0}</td>
-        <td>${r.r || 0}</td>
-        <td>${r.d2 || 0}</td>
-        <td>${r.d3 || 0}</td>
-        <td>${r.sb || 0}</td>
-        <td>${r.bb || 0}</td>
-        <td>${r.so || 0}</td>
-        <td>${r.pa || 0}</td>
-        <td>${(r.fpct ?? 1).toFixed(3)}</td>
-        <td>${r.ast || 0}</td>
-        <td>${fmtWar(r.bWar)}</td>
-        <td>${fmtWar(r.dWar)}</td>
-        <td class="text-gold fw-700">${fmtWar(r.war)}</td>
-        <td>${!isSub && r.salary ? fmtMoney(r.salary) : '-'}</td>
+        <td>${blankStats ? '-' : (r.g || 0)}</td>
+        <td>${blankStats ? '-' : (r.ab || 0)}</td>
+        <td>${blankStats ? '-' : (r.h || 0)}</td>
+        <td>${blankStats ? '-' : (r.hr || 0)}</td>
+        <td>${blankStats ? '-' : (r.rbi || 0)}</td>
+        <td class="fw-700 text-gold">${blankStats ? '-' : fmtAvg(r.avg)}</td>
+        <td>${blankStats ? '-' : fmtAvg(r.obp)}</td>
+        <td>${blankStats ? '-' : fmtAvg(r.slg)}</td>
+        <td>${blankStats ? '-' : (r.ops || 0).toFixed(3)}</td>
+        <td>${blankStats ? '-' : (r.wrcPlus || 0)}</td>
+        <td>${blankStats ? '-' : (r.r || 0)}</td>
+        <td>${blankStats ? '-' : (r.d2 || 0)}</td>
+        <td>${blankStats ? '-' : (r.d3 || 0)}</td>
+        <td>${blankStats ? '-' : (r.sb || 0)}</td>
+        <td>${blankStats ? '-' : (r.bb || 0)}</td>
+        <td>${blankStats ? '-' : (r.so || 0)}</td>
+        <td>${blankStats ? '-' : (r.pa || 0)}</td>
+        <td>${blankStats ? '-' : (r.fpct ?? 1).toFixed(3)}</td>
+        <td>${blankStats ? '-' : (r.ast || 0)}</td>
+        <td>${blankStats ? '-' : fmtWar(r.bWar)}</td>
+        <td>${blankStats ? '-' : fmtWar(r.dWar)}</td>
+        <td class="text-gold fw-700">${blankStats ? '-' : fmtWar(r.war)}</td>
+        ${renderSalaryCell(r, isTotal, isSub)}
       </tr>
     `;
     if (!isSub && !isTotal && r.splits && r.splits.length > 1 && expandedSplits[r.splitKey]) {
@@ -299,37 +346,38 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
       : (outs > 0 ? (((r.pbb || 0) + (r.ph || 0)) / (outs / 3)) : 0);
     const safeIrsPct = Math.min(100, Math.max(0, Number(r.irsPct ?? 0)));
     const rowCls = getRowHighlightCls(r, isTotal, isSub);
+    const blankStats = !isTotal && !isSub && !r.isOverseas && (Boolean(r.noAppearance) || ((r.pg || 0) === 0 && (r.outs || 0) === 0));
     const main = `
       <tr class="${rowCls}" style="${isSub ? 'background:rgba(255,255,255,0.025)' : ''}">
         <td class="left fw-700">${isSub ? '' : r.year}</td>
         ${renderTeamCell(r, isSub)}
         <td>${isSub ? '-' : (r.ovr ?? '-')}</td>
-        <td>${r.pg || 0}</td>
-        <td>${r.gs || 0}</td>
-        <td>${r.w || 0}</td>
-        <td>${r.l || 0}</td>
-        <td>${ip}</td>
-        <td>${r.pso || 0}</td>
-        <td class="fw-700 text-gold">${fmtEra(r.era)}</td>
-        <td>${whipVal.toFixed(2)}</td>
-        <td>${r.sv || 0}</td>
-        <td>${r.hld || 0}</td>
-        <td>${r.qs || 0}</td>
-        <td>${r.qsp || 0}</td>
-        <td>${r.cg || 0}</td>
-        <td>${r.sho || 0}</td>
-        <td>${r.phbp || 0}</td>
-        <td>${r.ph || 0}</td>
-        <td>${r.phr || 0}</td>
-        <td>${r.wp || 0}</td>
-        <td>${safeIrsPct}%</td>
-        <td>${r.avgVelo || '-'}</td>
-        <td>${r.maxVelo || '-'}</td>
-        <td>${r.avgRpm || '-'}</td>
-        <td>${r.maxRpm || '-'}</td>
-        <td>${fmtWar(r.dWar)}</td>
-        <td class="text-gold fw-700">${fmtWar(r.war)}</td>
-        <td>${!isSub && r.salary ? fmtMoney(r.salary) : '-'}</td>
+        <td>${blankStats ? '-' : (r.pg || 0)}</td>
+        <td>${blankStats ? '-' : (r.gs || 0)}</td>
+        <td>${blankStats ? '-' : (r.w || 0)}</td>
+        <td>${blankStats ? '-' : (r.l || 0)}</td>
+        <td>${blankStats ? '-' : ip}</td>
+        <td>${blankStats ? '-' : (r.pso || 0)}</td>
+        <td class="fw-700 text-gold">${blankStats ? '-' : fmtEra(r.era)}</td>
+        <td>${blankStats ? '-' : whipVal.toFixed(2)}</td>
+        <td>${blankStats ? '-' : (r.sv || 0)}</td>
+        <td>${blankStats ? '-' : (r.hld || 0)}</td>
+        <td>${blankStats ? '-' : (r.qs || 0)}</td>
+        <td>${blankStats ? '-' : (r.qsp || 0)}</td>
+        <td>${blankStats ? '-' : (r.cg || 0)}</td>
+        <td>${blankStats ? '-' : (r.sho || 0)}</td>
+        <td>${blankStats ? '-' : (r.phbp || 0)}</td>
+        <td>${blankStats ? '-' : (r.ph || 0)}</td>
+        <td>${blankStats ? '-' : (r.phr || 0)}</td>
+        <td>${blankStats ? '-' : (r.wp || 0)}</td>
+        <td>${blankStats ? '-' : `${safeIrsPct}%`}</td>
+        <td>${blankStats ? '-' : (r.avgVelo || '-')}</td>
+        <td>${blankStats ? '-' : (r.maxVelo || '-')}</td>
+        <td>${blankStats ? '-' : (r.avgRpm || '-')}</td>
+        <td>${blankStats ? '-' : (r.maxRpm || '-')}</td>
+        <td>${blankStats ? '-' : fmtWar(r.dWar)}</td>
+        <td class="text-gold fw-700">${blankStats ? '-' : fmtWar(r.war)}</td>
+        ${renderSalaryCell(r, isTotal, isSub)}
       </tr>
     `;
     if (!isSub && !isTotal && r.splits && r.splits.length > 1 && expandedSplits[r.splitKey]) {
@@ -338,22 +386,37 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
     return main;
   };
 
-  const hasKboPlayed = hasCurPlayed || (p.history || []).some((h) => !h.isOverseas);
+  const hasKboPlayed = hasCurPlayed || showCurContractOnly || (p.history || []).some((h) => !h.isOverseas);
   const kboSeasonYears = Math.max(1, kboRows.length);
   const totalYearLabel = `${kboSeasonYears}년`;
+  const kboTeamIdSet = new Set();
+  for (const r of kboRows) {
+    if (r.splits && r.splits.length) {
+      for (const sp of r.splits) if (sp.teamId) kboTeamIdSet.add(sp.teamId);
+    } else if (r.teamId) {
+      kboTeamIdSet.add(r.teamId);
+    }
+  }
+  for (const tid of p.teamsPlayed || []) if (tid) kboTeamIdSet.add(tid);
+  if (p.teamId && !isRetired) kboTeamIdSet.add(p.teamId);
+  const totalTeamLabel = kboTeamIdSet.size > 0 ? `${kboTeamIdSet.size}팀` : '-';
+  const peakRowOvr = kboRows.reduce((mx, r) => Math.max(mx, Number(r.ovr || 0)), 0);
+  const totalPeakOvr = Math.max(p.peakOvr || 0, peakRowOvr, ovr) || '-';
+  const totalKboSalary = kboRows.reduce((sum, r) => sum + Number(r.salary || 0), 0);
+
   let totalRowHtml = '';
   if (hasKboPlayed) {
     totalRowHtml = pitcher
       ? renderPitRow({
-          year: totalYearLabel, teamShort: '-', ovr: '-',
+          year: totalYearLabel, teamShort: totalTeamLabel, ovr: totalPeakOvr,
           ...tot, era: cPit.era, whip: cPit.whip, irsPct: cPit.irsPct,
           avgVelo: velo?.avgVelo || '-', maxVelo: velo?.maxVelo || '-',
-          avgRpm: velo?.avgRpm || '-', maxRpm: velo?.maxRpm || '-', salary: 0
+          avgRpm: velo?.avgRpm || '-', maxRpm: velo?.maxRpm || '-', salary: totalKboSalary
         }, true)
       : renderBatRow({
-          year: totalYearLabel, teamShort: '-', ovr: '-',
+          year: totalYearLabel, teamShort: totalTeamLabel, ovr: totalPeakOvr,
           ...tot, avg: cBat.avg, obp: cBat.obp, slg: cBat.slg,
-          ops: cBat.ops, wrcPlus: cBat.wrcPlus, fpct: cBat.fpct, salary: 0
+          ops: cBat.ops, wrcPlus: cBat.wrcPlus, fpct: cBat.fpct, salary: totalKboSalary
         }, true);
   } else if (isCurrentlyOverseasKR && allSeasonRows.length > 0) {
     // 해외파 한국 선수(KBO 미경험)의 해외 통산 합계 행
@@ -403,13 +466,24 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
   const canPreFA = !isRetired && isMyPlayer && !p.isForeign && !p.isAsiaQuarter
     && p.serviceYears >= 5 && p.serviceYears < FA_SERVICE_YEARS
     && !hasPendingExt && (p.contractYears || 1) <= 1;
-  const canLarryBird = !isRetired && isMyPlayer && isLarryBirdEligible(p, league.userTeamId);
   const isLarryBird = !isRetired && league.larryBirdByTeam?.[league.userTeamId] === p.id;
   const isCaptain = !isRetired && league.isPlayerCaptain?.(p.id, p.teamId);
   const captainRoleLabel = isPitcher(p.pos) ? '투수 캡틴' : '타자 캡틴';
   const isHofProfile = Boolean(p.hofYear || (league.hof || []).some((h) => h.id === p.id));
   const isRetNumProfile = (league.retiredNumbers || []).some((r) => r.playerId === p.id || (r.name === p.name && r.pos === p.pos));
-  const profileSheetCls = `modal-sheet${isRetNumProfile ? ' retnum-profile' : isHofProfile ? ' hof-profile' : ''}`;
+  const isFreeAgentProfile = !isRetired && !isScoutCandidate && !isCurrentlyOverseasKR && !isOverseasForeigner && !p.teamId;
+  const profileToneCls = isRetNumProfile
+    ? ' retnum-profile'
+    : isHofProfile
+      ? ' hof-profile'
+      : (isCurrentlyOverseasKR || isOverseasForeigner)
+        ? ' overseas-profile'
+        : isRetired
+          ? ' retired-profile'
+          : isFreeAgentProfile
+            ? ' freeagent-profile'
+            : '';
+  const profileSheetCls = `modal-sheet${profileToneCls}`;
   // #12 감독이 된 은퇴 선수는 은퇴 당시 나이와 현재 나이 둘 다 표시!
   const activeMgrObj = (league.managers || []).find((m) => m.formerPlayerId === p.id);
   const retiredMgrObj = !activeMgrObj ? (league.retiredManagers || []).find((m) => m.formerPlayerId === p.id) : null;
@@ -482,11 +556,11 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
           <div class="card mt-10" style="padding:9px 11px">
             <div class="row-between fs-11">
               <span>가치관: <b class="text-gold">${esc(valInfo.label)}</b></span>
-              <span>팀 애정도: ${isRetired ? '<b class="text-dim">-</b>' : `<b class="${(p.affection || 60) >= 70 ? 'text-green' : (p.affection || 60) <= 30 ? 'text-red' : ''}">${p.affection || 60}</b>`}</span>
-              <span>원클럽: <b>${p.oneClubYears || 0}년</b></span>
+              <span>팀 애정도: ${isRetired || !p.teamId ? '<b class="text-dim">-</b>' : `<b class="${(p.affection || 60) >= 70 ? 'text-green' : (p.affection || 60) <= 30 ? 'text-red' : ''}">${p.affection || 60}</b>`}</span>
+              <span class="${p.nationalTeamCaps?.length ? 'clickable link-name' : ''}" ${p.nationalTeamCaps?.length ? `data-action="toggle-nt-caps" data-id="${p.id}"` : ''}>국가대표: <b>${p.nationalTeamCaps?.length || 0}회</b></span>
               <span>올스타: <b>${p.allStarYears?.length || 0}회</b></span>
             </div>
-            ${p.nationalTeamCaps?.length ? `<div class="fs-11 text-dim mt-6">국가대표: ${p.nationalTeamCaps.map((cap) => {
+            ${ntCapsOpen && p.nationalTeamCaps?.length ? `<div class="fs-11 text-dim mt-6" style="padding-top:6px;border-top:1px solid rgba(255,255,255,0.06);line-height:1.5">${p.nationalTeamCaps.map((cap) => {
               const cls = cap.includes('금메달') ? 'medal-gold' : cap.includes('은메달') ? 'medal-silver' : cap.includes('동메달') ? 'medal-bronze' : '';
               return cls ? `<span class="${cls}">${esc(cap)}</span>` : esc(cap);
             }).join(', ')}</div>` : ''}
@@ -608,10 +682,49 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
             for (const y of (p.allStarYears || []).filter((yr) => Number(yr) > 0)) {
               addGrouped('올스타', Number(y), '⭐ ');
             }
-            const groupedItems = [...awardMap.values()].map((g) => {
-              g.years.sort((a, b) => a - b);
-              return g;
-            });
+            const getAwardOrder = (title) => {
+              const t = String(title || '');
+              if (t === '정규시즌 MVP') return 10;
+              if (t === '한국시리즈 MVP') return 15;
+              if (t === '포스트시즌 MVP') return 20;
+              if (t === '장효조상') return 25;
+              if (t === '최동원상') return 27;
+              if (t === '올해의 구원투수상') return 30;
+              if (t === '신인왕') return 35;
+              if (t.includes('기량발전상')) return 40;
+              if (t.includes('재기상')) return 43;
+              if (t.includes('플래티넘')) return 48;
+              if (t.includes('골든글러브') && !t.includes('사랑의')) return 52;
+              if (t.includes('골드글러브')) return 52;
+              if (t.includes('실버슬러거')) return 55;
+              if (t.includes('수비상')) return 58;
+              if (t.includes('사랑의 골든글러브')) return 62;
+              if (t.includes('페어플레이상')) return 64;
+              if (t === '타격왕') return 70;
+              if (t === '홈런왕') return 71;
+              if (t === '타점왕') return 72;
+              if (t === '안타왕') return 73;
+              if (t === '득점왕') return 74;
+              if (t === '도루왕') return 75;
+              if (t === '다승왕') return 76;
+              if (t === '평균자책점왕') return 77;
+              if (t === '탈삼진왕') return 78;
+              if (t === '세이브왕') return 79;
+              if (t === '홀드왕') return 80;
+              if (t.includes('퍼펙트')) return 84;
+              if (t.includes('노히트')) return 85;
+              if (t.includes('사이클링')) return 86;
+              if (t === '올스타전 MVP') return 90;
+              if (t === '올스타') return 95;
+              return 100;
+            };
+            const groupedItems = [...awardMap.values()]
+              .map((g) => {
+                g.years.sort((a, b) => a - b);
+                return g;
+              })
+              .sort((a, b) => getAwardOrder(a.title) - getAwardOrder(b.title) || a.title.localeCompare(b.title, 'ko'));
+            ungrouped.sort((a, b) => getAwardOrder(a) - getAwardOrder(b) || String(a).localeCompare(String(b), 'ko'));
             const hasAny = groupedItems.length || ungrouped.length || liveTop100Badges.length;
             if (!hasAny) return '';
             const renderGroupChip = (g) => {
@@ -662,9 +775,7 @@ export function renderPlayerModal(league, playerId, uiState = {}) {
 
           ${isMyPlayer && !uiState?.inMatchScreen ? `
             <div class="row mt-10" style="flex-wrap:wrap">
-              ${!p.isForeign && !p.isAsiaQuarter && (p.rosterLevel === 1 || isCaptain) ? `<button class="btn ${isCaptain ? 'btn-primary' : 'btn-secondary'} btn-sm" style="flex:1" data-action="toggle-captain" data-id="${p.id}">${isCaptain ? `C✓ ${captainRoleLabel} 해제` : `C ${captainRoleLabel} 지정`}</button>` : ''}
-              ${canLarryBird && !isLarryBird ? `<button class="btn btn-secondary btn-sm" style="flex:1" data-action="set-larry-bird" data-id="${p.id}">래리 버드 지정</button>` : ''}
-              <button class="btn btn-danger btn-sm" style="flex:1" data-action="release-player" data-id="${p.id}">방출</button>
+              <button class="btn btn-danger btn-sm w-full" data-action="release-player" data-id="${p.id}">방출</button>
             </div>
           ` : ''}
         </div>
